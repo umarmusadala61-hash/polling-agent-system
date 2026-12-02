@@ -1,0 +1,33 @@
+<!DOCTYPE html>
+<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover"><title>Incidents · Polling Agent System</title><meta name="theme-color" content="#0b5d33"><link rel="stylesheet" href="/assets/css/style.css"></head>
+<body><div id="nav"></div><main id="main">
+<h1>Incident reports</h1>
+<div class="tools"><select id="fu" aria-label="Filter by urgency"></select><select id="fs" aria-label="Filter by status"></select></div><div id="ls"></div>
+</main>
+<script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2.45.4/dist/umd/supabase.min.js"></script>
+<script src="/assets/js/config.js"></script>
+<script src="/assets/js/app.js"></script>
+<script>
+App.navbar('admin','incidents');var $=App.$,h=App.h,sb=App.sb,I=[],RANK={critical:0,high:1,medium:2,low:3};
+App.guardAdmin().then(async function(){
+ App.opts($('#fu'),App.URG,'All urgency levels');App.opts($('#fs'),Object.keys(App.STAT),'All statuses');
+ Array.prototype.forEach.call($('#fs').options,function(o){if(App.STAT[o.value])o.textContent=App.STAT[o.value]});
+ async function load(){var d=await sb.from('incidents').select('*').order('created_at',{ascending:false});I=d.data||[];render()}
+ function render(){var fu=$('#fu').value,fs=$('#fs').value,ls=$('#ls');ls.innerHTML='';
+  var L=I.filter(function(x){return(!fu||x.urgency===fu)&&(!fs||x.status===fs)}).sort(function(a,b){return(a.status==='new'?0:1)-(b.status==='new'?0:1)||RANK[a.urgency]-RANK[b.urgency]||new Date(b.created_at)-new Date(a.created_at)});
+  if(!L.length)ls.appendChild(h('p',{"class":'empty',text:'No incidents match.'}));
+  L.forEach(function(x){ls.appendChild(App.incCard(x,function(){open(x)}))})}
+ async function open(x){
+  var u=x.photo_path?(await App.signedMap([x.photo_path]))[x.photo_path]:'';
+  var st=h('select',{id:'ms'});Object.keys(App.STAT).forEach(function(k){var o=h('option',{value:k,text:App.STAT[k]});if(k===x.status||(x.status==='new'&&k==='reviewing'))o.selected=true;st.appendChild(o)});
+  var nt=h('textarea',{rows:'4',placeholder:'Notes, actions taken, who was informed...'});nt.value=x.admin_note||'';var out=h('div',{role:'alert'});
+  var c=h('div',{},[h('p',{},[h('span',{"class":'pill u-'+x.urgency,text:App.cap(x.urgency)}),' ',h('b',{text:x.type})]),h('p',{"class":'sub',text:x.lga+' / '+x.ward+' / '+x.pu+' \u00b7 '+x.agent_name+' \u00b7 '+App.fmt(x.created_at)}),
+   h('h3',{text:'Narration'}),h('p',{text:x.narration,style:'white-space:pre-wrap'}),h('h3',{text:'Evidence'}),u?h('img',{"class":'ev',src:u,alt:'Evidence photo'}):h('p',{"class":'empty',text:'No photo attached.'}),
+   h('h3',{text:'Event record'}),h('label',{"for":'ms',text:'Status'}),st,h('label',{text:'Notes'}),nt]);
+  var b=h('button',{"class":'btn block',type:'button',text:'Save event'});c.appendChild(b);c.appendChild(out);var close=App.modal('Incident',c);
+  b.onclick=async function(){var r=await sb.from('incidents').update({status:st.value,admin_note:nt.value.trim(),reviewed_at:new Date().toISOString()}).eq('id',x.id);if(r.error)return App.msg(out,r.error.message,'bad');close();App.toast('Event saved');load()}}
+ $('#fu').addEventListener('change',render);$('#fs').addEventListener('change',render);await load();
+ var id=new URLSearchParams(location.search).get('id');if(id){var f=I.filter(function(x){return String(x.id)===id})[0];if(f)open(f)}
+ sb.channel('inc-list').on('postgres_changes',{event:'*',schema:'public',table:'incidents'},function(p){if(p.eventType==='INSERT')App.toast('New '+p.new.urgency+' incident: '+p.new.type,p.new.urgency);load()}).subscribe();
+}).catch(function(e){if(e)console.error(e)});
+</script></body></html>

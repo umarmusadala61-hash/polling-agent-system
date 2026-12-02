@@ -1,0 +1,35 @@
+<!DOCTYPE html>
+<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover"><title>Results received · Polling Agent System</title><meta name="theme-color" content="#0b5d33"><link rel="stylesheet" href="/assets/css/style.css"></head>
+<body><div id="nav"></div><main id="main">
+<h1>Results received</h1>
+<div class="tools"><select id="lg" aria-label="Filter by LGA"></select><input id="q" type="search" placeholder="Search ward, polling unit or agent" aria-label="Search results"></div>
+<p class="sub" id="sm"></p><div id="ls"></div>
+</main>
+<script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2.45.4/dist/umd/supabase.min.js"></script>
+<script src="/assets/js/config.js"></script>
+<script src="/assets/js/app.js"></script>
+<script>
+App.navbar('admin','results');var $=App.$,h=App.h,sb=App.sb,R=[],U={},MIS={};var P=[['pdp','PDP'],['apc','APC'],['adc','ADC'],['others','Others']];
+function line(r){return P.map(function(p){return p[1]+' '+r[p[0]]}).join(' \u00b7 ')+' \u00b7 Rejected '+r.rejected}
+App.guardAdmin().then(async function(){
+ App.opts($('#lg'),App.LGAS,'All LGAs');
+ var d=await sb.from('results').select('*').order('lga').order('ward').order('pu');R=d.data||[];
+ U=await App.signedMap(R.map(function(r){return r.photo_path}));
+ var g={};R.forEach(function(r){var k=r.lga+'|'+r.ward+'|'+r.pu;(g[k]=g[k]||[]).push(r)});
+ Object.keys(g).forEach(function(k){var l=g[k];MIS[k]=l.length>1&&!l.every(function(x){return line(x)===line(l[0])})});
+ function render(){var lg=$('#lg').value,q=$('#q').value.toLowerCase(),ls=$('#ls');ls.innerHTML='';
+  var L=R.filter(function(r){return(!lg||r.lga===lg)&&(!q||[r.ward,r.pu,r.agent_name].join(' ').toLowerCase().indexOf(q)>-1)});
+  $('#sm').textContent=L.length+' result sheet'+(L.length===1?'':'s')+' shown.';
+  if(!L.length)ls.appendChild(h('p',{"class":'empty',text:'No results yet.'}));
+  var by={};L.forEach(function(r){((by[r.lga]=by[r.lga]||{})[r.ward]=by[r.lga][r.ward]||[]).push(r)});
+  Object.keys(by).forEach(function(lga){var dt=h('details',{"class":'lga',open:'open'},[h('summary',{text:lga})]);
+   Object.keys(by[lga]).forEach(function(w){dt.appendChild(h('h3',{text:'Ward: '+w}));
+    by[lga][w].forEach(function(r){var k=r.lga+'|'+r.ward+'|'+r.pu,u=U[r.photo_path];
+     var b=h('button',{"class":'unit',type:'button'},[u?h('img',{src:u,alt:'Result sheet',loading:'lazy'}):h('div',{"class":'thumb'}),
+      h('div',{"class":'t'},[h('b',{text:r.pu}),h('small',{text:r.agent_name+' \u00b7 '+App.fmt(r.created_at)}),h('small',{text:line(r)})]),
+      MIS[k]?h('span',{"class":'pill bad',text:'Mismatch'}):null]);
+     b.addEventListener('click',function(){var c=h('div',{},[h('p',{"class":'sub',text:r.lga+' / '+r.ward+' / '+r.pu+' \u00b7 '+r.agent_name}),h('p',{text:line(r)}),u?h('img',{"class":'ev',src:u,alt:'Result sheet photo'}):h('p',{"class":'empty',text:'No photo.'})]);if(MIS[k])c.appendChild(h('p',{"class":'msg bad',text:'Another agent at this unit submitted different figures.'}));App.modal('Result sheet',c)});
+     dt.appendChild(b)})});ls.appendChild(dt)})}
+ $('#lg').addEventListener('change',render);$('#q').addEventListener('input',render);render();
+}).catch(function(e){if(e)console.error(e)});
+</script></body></html>

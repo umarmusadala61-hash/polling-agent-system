@@ -1,0 +1,27 @@
+<!DOCTYPE html>
+<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover"><title>Report an incident · Polling Agent System</title><meta name="theme-color" content="#0b5d33"><link rel="stylesheet" href="/assets/css/style.css"></head>
+<body><div id="nav"></div><main id="main" class="narrow">
+<h1>Report an incident</h1><form id="f" class="card" novalidate>
+<label for="ty">What happened?</label><select id="ty" required></select>
+<label>Urgency</label><div class="urg" id="ug"></div>
+<label for="nr">Describe what happened</label><textarea id="nr" rows="5" placeholder="Who, what, when, how many people..." required></textarea>
+<label for="ph">Photo evidence (optional)</label><input id="ph" type="file" accept="image/*" capture="environment">
+<button class="btn block" id="go" type="submit">Send report</button><div id="out" role="alert"></div></form>
+</main>
+<script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2.45.4/dist/umd/supabase.min.js"></script>
+<script src="/assets/js/config.js"></script>
+<script src="/assets/js/app.js"></script>
+<script>
+App.navbar('agent','report');var $=App.$,h=App.h,sb=App.sb;
+var TYPES=['Late arrival of materials','Voter intimidation','Ballot box problem','Vote buying','Violence or disturbance','Technical or BVAS problem','Other'];
+App.guardAgent().then(function(ctx){var a=ctx.agent;App.opts($('#ty'),TYPES,'Select type');
+ App.URG.forEach(function(u,i){var l=h('label',{},[h('input',{type:'radio',name:'u',value:u}),h('span',{text:App.cap(u)})]);if(i===0)l.firstChild.checked=true;$('#ug').appendChild(l)});
+ $('#f').addEventListener('submit',async function(e){e.preventDefault();var out=$('#out'),b=$('#go'),ty=$('#ty').value,nr=$('#nr').value.trim(),u=document.querySelector('input[name=u]:checked').value;
+  if(!ty||!nr)return App.msg(out,'Choose a type and describe what happened.','bad');
+  b.disabled=true;App.msg(out,'Sending...','warn');
+  try{var p=await App.uploadPhoto($('#ph').files[0],a.id,'incident');
+   var r=await sb.from('incidents').insert({agent_id:a.id,agent_name:a.full_name,lga:a.lga,ward:a.ward,pu:a.pu,type:ty,urgency:u,narration:nr,photo_path:p||null});
+   if(r.error)throw r.error;App.msg(out,'Report sent at '+App.fmt(Date.now())+'. The campaign team has been alerted.','ok');$('#f').reset();$('#ug').firstChild.firstChild.checked=true}
+  catch(err){App.msg(out,'Not sent: '+(err&&err.message||'error'),'bad')}b.disabled=false})
+}).catch(function(e){if(e)console.error(e)});
+</script></body></html>

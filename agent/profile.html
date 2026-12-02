@@ -1,0 +1,26 @@
+<!DOCTYPE html>
+<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover"><title>My profile · Polling Agent System</title><meta name="theme-color" content="#0b5d33"><link rel="stylesheet" href="/assets/css/style.css"></head>
+<body><div id="nav"></div><main id="main">
+<h1>My profile</h1>
+<div class="grid g2"><div class="card"><h2 id="nm"></h2><dl class="dl" id="dl"></dl></div>
+<div class="card"><h2>Check in</h2><p id="cs" class="sub"></p><button class="btn block" id="ci" type="button">Check in at polling unit</button><div id="co"></div>
+<h3>My submissions</h3><p id="sub" class="sub"></p></div></div>
+<div class="card"><h2>Send feedback to the campaign team</h2><label for="fb">Message</label><textarea id="fb" rows="3"></textarea><button class="btn" id="fbs" type="button">Send feedback</button><div id="fo"></div></div>
+</main>
+<script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2.45.4/dist/umd/supabase.min.js"></script>
+<script src="/assets/js/config.js"></script>
+<script src="/assets/js/app.js"></script>
+<script>
+App.navbar('agent','profile');var $=App.$,h=App.h,sb=App.sb;
+App.guardAgent().then(async function(ctx){var a=ctx.agent;
+ $('#nm').textContent=a.full_name;var dl=$('#dl');
+ [['Username',a.username],['Email',a.email],['Phone',a.phone||'-'],['LGA',a.lga],['Ward',a.ward],['Polling unit',a.pu]].forEach(function(x){dl.appendChild(h('dt',{text:x[0]}));dl.appendChild(h('dd',{text:x[1]}))});
+ function ci(t){$('#cs').textContent=t?'Checked in '+App.fmt(t):'Not checked in yet.';$('#ci').textContent=t?'Check in again':'Check in at polling unit'}ci(a.checked_in);
+ $('#ci').onclick=async function(){var r=await sb.rpc('agent_check_in');if(r.error)return App.msg($('#co'),r.error.message,'bad');ci(new Date().toISOString());App.msg($('#co'),'Checked in.','ok')};
+ var rs=await sb.from('results').select('id',{count:'exact',head:true}).eq('agent_id',a.id),ic=await sb.from('incidents').select('id',{count:'exact',head:true}).eq('agent_id',a.id);
+ $('#sub').textContent='Result sheet: '+(rs.count?'submitted':'not submitted yet')+'. Incidents reported: '+(ic.count||0)+'.';
+ $('#fbs').onclick=async function(){var m=$('#fb').value.trim();if(!m)return App.msg($('#fo'),'Write a message first.','bad');
+  var r=await sb.from('feedback').insert({agent_id:a.id,agent_name:a.full_name,email:a.email,message:m});
+  if(r.error)App.msg($('#fo'),r.error.message,'bad');else{$('#fb').value='';App.msg($('#fo'),'Feedback sent.','ok')}};
+}).catch(function(e){if(e)console.error(e)});
+</script></body></html>

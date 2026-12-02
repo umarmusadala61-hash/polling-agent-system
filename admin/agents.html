@@ -1,0 +1,49 @@
+<!DOCTYPE html>
+<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover"><title>Manage agents · Polling Agent System</title><meta name="theme-color" content="#0b5d33"><link rel="stylesheet" href="/assets/css/style.css"></head>
+<body><div id="nav"></div><main id="main">
+<h1>Manage agents</h1>
+<div class="tools"><input id="q" type="search" placeholder="Search name, username, email, ward or unit" aria-label="Search agents"><button class="btn" id="add" type="button" style="margin:0">Add agent</button></div>
+<div id="ls"></div>
+<div class="card" style="margin-top:20px"><h2>Feedback from agents</h2><div id="fb"></div></div>
+</main>
+<script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2.45.4/dist/umd/supabase.min.js"></script>
+<script src="/assets/js/config.js"></script>
+<script src="/assets/js/app.js"></script>
+<script>
+App.navbar('admin','agents');var $=App.$,h=App.h,sb=App.sb,AG=[];
+App.guardAdmin().then(function(){
+ function render(){var q=$('#q').value.toLowerCase(),ls=$('#ls');ls.innerHTML='';
+  var L=AG.filter(function(a){return !q||[a.full_name,a.username,a.email,a.ward,a.pu,a.lga].join(' ').toLowerCase().indexOf(q)>-1});
+  if(!L.length)ls.appendChild(h('p',{"class":'empty',text:'No agents found.'}));
+  L.forEach(function(a){
+   var c=h('div',{"class":'ag'},[h('h3',{text:a.full_name}),h('dl',{"class":'dl'},[h('dt',{text:'Username'}),h('dd',{text:a.username}),h('dt',{text:'Email'}),h('dd',{text:a.email}),h('dt',{text:'Phone'}),h('dd',{text:a.phone||'-'}),h('dt',{text:'Passcode'}),h('dd',{text:a.passcode}),h('dt',{text:'Unit'}),h('dd',{text:a.lga+' / '+a.ward+' / '+a.pu}),h('dt',{text:'Check-in'}),h('dd',{text:a.checked_in?App.fmt(a.checked_in):'Not yet'})])]);
+   c.appendChild(h('div',{"class":'btns'},[
+    h('button',{"class":'btn alt sm',type:'button',text:a.trained?'Trained \u2713':'Mark trained',onclick:async function(){await sb.from('agents').update({trained:!a.trained}).eq('id',a.id);load()}}),
+    h('button',{"class":'btn alt sm',type:'button',text:'Stipend: '+a.stipend,onclick:async function(){await sb.from('agents').update({stipend:a.stipend==='Paid'?'Pending':'Paid'}).eq('id',a.id);load()}}),
+    h('button',{"class":'btn alt sm',type:'button',text:'Send password reset',onclick:async function(){var r=await sb.auth.resetPasswordForEmail(a.email,{redirectTo:location.origin+'/reset'});App.toast(r.error?r.error.message:'Reset email sent to '+a.email)}}),
+    h('button',{"class":'btn red sm',type:'button',text:'Remove',onclick:async function(){if(!confirm('Remove '+a.full_name+'? They will lose portal access.'))return;var r=await sb.from('agents').delete().eq('id',a.id);if(r.error)App.toast(r.error.message);load()}})]));
+   ls.appendChild(c)})}
+ async function load(){var r=await Promise.all([sb.from('agents').select('*').order('created_at',{ascending:false}),sb.from('feedback').select('*').order('created_at',{ascending:false}).limit(50)]);
+  AG=r[0].data||[];render();var f=$('#fb');f.innerHTML='';var F=r[1].data||[];if(!F.length)f.appendChild(h('p',{"class":'empty',text:'No feedback yet.'}));
+  F.forEach(function(x){f.appendChild(h('div',{"class":'ag'},[h('b',{text:x.agent_name}),h('small',{text:' \u00b7 '+x.email+' \u00b7 '+App.fmt(x.created_at),style:'color:var(--mut)'}),h('p',{text:x.message,style:'margin:6px 0 0'})]))})}
+ $('#q').addEventListener('input',render);load();
+ $('#add').onclick=function(){
+  var f=h('form',{novalidate:'true'}),out=h('div',{role:'alert'});
+  function fld(id,l,t){return h('div',{},[h('label',{"for":id,text:l}),h('input',{id:id,type:t||'text'})])}
+  var lga=h('select',{id:'a_lga'});App.opts(lga,App.LGAS,'Select LGA');
+  [fld('a_fn','Full name'),fld('a_un','Username'),fld('a_em','Email','email'),fld('a_ph','Phone','tel'),fld('a_pw','Temporary password (min 8)','text'),h('label',{"for":'a_lga',text:'LGA'}),lga,fld('a_wd','Ward'),fld('a_pu','Polling unit')].forEach(function(x){f.appendChild(x)});
+  var b=h('button',{"class":'btn block',type:'submit',text:'Create agent'});f.appendChild(b);f.appendChild(out);
+  var close=App.modal('Add agent',f);
+  f.addEventListener('submit',async function(e){e.preventDefault();
+   var v={full_name:$('#a_fn').value.trim(),username:$('#a_un').value.trim(),email:$('#a_em').value.trim().toLowerCase(),phone:$('#a_ph').value.trim(),lga:lga.value,ward:$('#a_wd').value.trim(),pu:$('#a_pu').value.trim()},pw=$('#a_pw').value;
+   if(!v.full_name||!v.username||!v.email||!v.lga||!v.ward||!v.pu||pw.length<8)return App.msg(out,'Fill every field. Password needs 8+ characters.','bad');
+   b.disabled=true;
+   try{var tmp=window.supabase.createClient(App.C.SUPABASE_URL,App.C.SUPABASE_ANON_KEY,{auth:{persistSession:false,autoRefreshToken:false,detectSessionInUrl:false}});
+    var t=await sb.rpc('email_for_username',{u:v.username});if(t.data)throw new Error('That username is taken');
+    var su=await tmp.auth.signUp({email:v.email,password:pw});if(su.error)throw su.error;if(!su.data.session)throw new Error('Email confirmation is on in Supabase. Turn it off to add agents here.');
+    v.id=su.data.user.id;v.passcode=App.genPasscode();var ins=await tmp.from('agents').insert(v);if(ins.error)throw ins.error;
+    f.innerHTML='';f.appendChild(h('p',{text:'Agent created. Give them the username, temporary password and this passcode:'}));f.appendChild(h('p',{},[h('span',{"class":'code',text:v.passcode})]));
+    f.appendChild(h('button',{"class":'btn block',type:'button',text:'Done',onclick:function(){close();load()}}));
+   }catch(err){b.disabled=false;App.msg(out,err.message||'Could not create agent','bad')}})}
+}).catch(function(e){if(e)console.error(e)});
+</script></body></html>
