@@ -1,0 +1,13 @@
+<!DOCTYPE html>
+<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover"><title>Reset password · Polling Agent System</title><meta name="theme-color" content="#0b5d33"><link rel="stylesheet" href="/assets/css/style.css"></head>
+<body><div id="nav"></div><main id="main" class="narrow">
+<h1>Set a new password</h1><form id="f" class="card" hidden><label for="pw">New password</label><input id="pw" type="password" minlength="8" autocomplete="new-password" required><button class="btn block" type="submit">Save password</button><div id="out" role="alert"></div></form><div id="wait" class="msg warn">Open this page from the link in your reset email.</div>
+</main>
+<script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2.45.4/dist/umd/supabase.min.js"></script>
+<script src="/assets/js/config.js"></script>
+<script src="/assets/js/app.js"></script>
+<script>
+App.navbar('public');var $=App.$,sb=App.sb;if(!App.ok)App.notConfigured();
+if(sb)sb.auth.onAuthStateChange(function(ev){if(ev==='PASSWORD_RECOVERY'){$('#f').hidden=false;$('#wait').hidden=true}});
+$('#f').addEventListener('submit',async function(e){e.preventDefault();var r=await sb.auth.updateUser({password:$('#pw').value});if(r.error)App.msg($('#out'),r.error.message,'bad');else{App.msg($('#out'),'Password updated. You can log in now.','ok');await sb.auth.signOut()}});
+</script></body></html>

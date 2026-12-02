@@ -1,0 +1,16 @@
+<!DOCTYPE html>
+<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover"><title>Home · Polling Agent System</title><meta name="theme-color" content="#0b5d33"><link rel="stylesheet" href="/assets/css/style.css"></head>
+<body><div id="nav"></div><main id="main">
+<div class="hero"><h1>Polling Unit Agent and Result Verification System</h1>
+<p>Register agents, collect incident reports and result sheets from every polling unit, and compare figures in one dashboard.</p>
+<div class="btns"><a class="btn" href="/register">Register as an agent</a><a class="btn alt" href="/login">Agent login</a><a class="btn alt" href="/login?admin=1">Admin login</a></div></div>
+<div class="grid g2" style="margin-top:20px">
+<div class="card"><h2>For agents</h2><p>Register once, receive your passcode, then log in with your username or email, password and passcode. Report incidents with photos and submit your result sheet.</p></div>
+<div class="card"><h2>For the campaign team</h2><p>Manage agents, get alerts for urgent incidents, and view result sheets by LGA, ward and polling unit.</p></div></div>
+</main>
+<script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2.45.4/dist/umd/supabase.min.js"></script>
+<script src="/assets/js/config.js"></script>
+<script src="/assets/js/app.js"></script>
+<script>
+App.navbar('public');if(!App.ok)App.notConfigured();
+</script></body></html>
