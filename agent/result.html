@@ -1,29 +1,16 @@
-<!DOCTYPE html>
-<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover"><title>Submit result sheet · Polling Agent System</title><meta name="theme-color" content="#0b5d33"><link rel="stylesheet" href="/assets/css/style.css"></head>
-<body><div id="nav"></div><main id="main" class="narrow">
-<h1>Submit result sheet</h1><form id="f" class="card" novalidate><p class="sub" id="pu"></p><p id="prev" class="msg ok" hidden></p>
-<div class="two" id="pt"></div>
+<!DOCTYPE html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover"><title>Submit result sheet · Polling Agent System</title><link rel="stylesheet" href="/assets/css/style.css"></head>
+<body><div id="nav"></div><main id="main" class="narrow"><h1>Submit result sheet</h1>
+<form id="f" class="card" novalidate><p class="sub" id="pu"></p><p id="prev" class="msg warn" hidden></p><div class="two" id="pt"></div>
 <label for="rj">Rejected ballots</label><input id="rj" type="number" min="0" inputmode="numeric" value="0">
-<label for="ph">Photo of the signed result sheet</label><input id="ph" type="file" accept="image/*" capture="environment" required>
+<label for="ev">Evidence file (photo or video)</label><input id="ev" type="file" accept="image/*,video/*"><label for="url">Or evidence link (optional)</label><input id="url" type="url" placeholder="https://...">
 <button class="btn block" id="go" type="submit">Submit result</button><div id="out" role="alert"></div></form>
-</main>
-<script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2.45.4/dist/umd/supabase.min.js"></script>
-<script src="/assets/js/config.js"></script>
-<script src="/assets/js/app.js"></script>
-<script>
-App.navbar('agent','result');var $=App.$,h=App.h,sb=App.sb;var P=[['pdp','PDP'],['apc','APC'],['adc','ADC'],['others','Others']];
-App.guardAgent().then(async function(ctx){var a=ctx.agent;$('#pu').textContent=a.lga+' / '+a.ward+' / '+a.pu;
- P.forEach(function(p){$('#pt').appendChild(h('div',{},[h('label',{"for":'v_'+p[0],text:p[1]}),h('input',{id:'v_'+p[0],type:'number',min:'0',inputmode:'numeric',required:'true'})]))});
- var pr=await sb.from('results').select('created_at').eq('agent_id',a.id).maybeSingle();
- if(pr.data){$('#prev').hidden=false;$('#prev').textContent='Already submitted '+App.fmt(pr.data.created_at)+'. Submitting again replaces it.'}
- $('#f').addEventListener('submit',async function(e){e.preventDefault();var out=$('#out'),b=$('#go'),row={agent_id:a.id,agent_name:a.full_name,lga:a.lga,ward:a.ward,pu:a.pu,rejected:parseInt($('#rj').value,10)||0,created_at:new Date().toISOString()},bad=false;
-  P.forEach(function(p){var n=parseInt($('#v_'+p[0]).value,10);if(isNaN(n)||n<0)bad=true;row[p[0]]=n});
-  if(bad)return App.msg(out,'Enter a number for every party. Use 0 if none.','bad');
-  if(!$('#ph').files[0])return App.msg(out,'Attach a photo of the result sheet.','bad');
-  b.disabled=true;App.msg(out,'Uploading...','warn');
-  try{row.photo_path=await App.uploadPhoto($('#ph').files[0],a.id,'result');
-   var r=await sb.from('results').upsert(row,{onConflict:'agent_id'});if(r.error)throw r.error;
-   App.msg(out,'Result submitted at '+App.fmt(Date.now())+'.','ok');$('#prev').hidden=true}
-  catch(err){App.msg(out,'Not sent: '+(err&&err.message||'error'),'bad')}b.disabled=false})
-}).catch(function(e){if(e)console.error(e)});
+<section class="card"><h2>Request a correction</h2><p class="sub">Use this after submitting if you notice an error. An administrator must review it.</p><form id="cf" novalidate><label for="field">Field to correct</label><select id="field"><option value="pdp">PDP votes</option><option value="apc">APC votes</option><option value="adc">ADC votes</option><option value="others">Others votes</option><option value="rejected">Rejected ballots</option></select><label for="newval">Correct value</label><input id="newval" type="number" min="0" required><label for="reason">Reason for correction</label><textarea id="reason" rows="3" required></textarea><button class="btn block" type="submit">Send correction request</button><div id="cout" role="alert"></div></form><div id="requests"></div></section>
+</main><script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2.45.4/dist/umd/supabase.min.js"></script><script src="/assets/js/config.js"></script><script src="/assets/js/app.js"></script><script>
+App.navbar('agent','result');var $=App.$,h=App.h,sb=App.sb,P=[['pdp','PDP'],['apc','APC'],['adc','ADC'],['others','Others']];
+App.guardAgent().then(async function(ctx){var a=ctx.agent,current=null;$('#pu').textContent=a.lga+' / '+a.ward+' / '+a.pu;
+ P.forEach(p=>$('#pt').appendChild(h('div',{},[h('label',{for:'v_'+p[0],text:p[1]}),h('input',{id:'v_'+p[0],type:'number',min:'0',inputmode:'numeric',required:'true'})])));
+ async function refresh(){var r=await sb.from('results').select('*').eq('agent_id',a.id).maybeSingle();current=r.data;if(current){$('#prev').hidden=false;$('#prev').textContent='Your result is '+current.verification_status+'. Submitted '+App.fmt(current.created_at)+'. Vote figures cannot be overwritten; request a correction below.';P.forEach(p=>$('#v_'+p[0]).value=current[p[0]]);$('#rj').value=current.rejected;$('#go').disabled=true;var cr=await sb.from('result_correction_requests').select('*').eq('agent_id',a.id).order('created_at',{ascending:false});$('#requests').innerHTML='';(cr.data||[]).forEach(x=>$('#requests').appendChild(h('p',{'class':'sub',text:x.requested_field+': '+x.old_value+' → '+x.requested_value+' · '+x.status+' · '+App.fmt(x.created_at)})))} }
+ await refresh();$('#f').addEventListener('submit',async e=>{e.preventDefault();if(current)return App.msg($('#out'),'A result is already submitted. Use the correction request below.','bad');var row={agent_id:a.id,agent_name:a.full_name,lga:a.lga,ward:a.ward,pu:a.pu,rejected:Number($('#rj').value||0)};var bad=false;P.forEach(p=>{var n=Number($('#v_'+p[0]).value);if(!Number.isInteger(n)||n<0)bad=true;row[p[0]]=n});if(bad)return App.msg($('#out'),'Enter non-negative whole numbers for every party.','bad');var file=$('#ev').files[0],url=$('#url').value.trim();if(url&&!/^https:\/\//i.test(url))return App.msg($('#out'),'Evidence link must start with https://','bad');$('#go').disabled=true;try{if(file){var media=await App.uploadEvidence(file,a.id,'result');row[media.kind==='video'?'video_path':'photo_path']=media.path}row.evidence_url=url||null;var r=await sb.from('results').insert(row);if(r.error)throw r.error;App.msg($('#out'),'Result submitted. It is pending administrator verification.','ok');await refresh()}catch(err){App.msg($('#out'),err.message||'Submission failed.','bad');$('#go').disabled=false}});
+ $('#cf').addEventListener('submit',async e=>{e.preventDefault();if(!current)return App.msg($('#cout'),'Submit a result before requesting a correction.','bad');var field=$('#field').value,n=Number($('#newval').value),reason=$('#reason').value.trim();if(!Number.isInteger(n)||n<0||!reason)return App.msg($('#cout'),'Enter a valid whole number and reason.','bad');var r=await sb.from('result_correction_requests').insert({result_id:current.id,agent_id:a.id,requested_field:field,old_value:current[field],requested_value:n,reason:reason});if(r.error)return App.msg($('#cout'),r.error.message,'bad');App.msg($('#cout'),'Correction request submitted for admin review.','ok');$('#cf').reset();await refresh()});
+}).catch(e=>{if(e)console.error(e)});
 </script></body></html>
