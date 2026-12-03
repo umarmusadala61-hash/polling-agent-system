@@ -73,12 +73,22 @@
       img.src = u;
     });
   }
+  async function uploadEvidence(file, uid, tag) {
+    if (!file) return null;
+    var isImage = file.type.indexOf("image/") === 0;
+    var isVideo = file.type.indexOf("video/") === 0;
+    if (!isImage && !isVideo) throw new Error("Choose an image or video file.");
+    var maxBytes = isVideo ? 100 * 1024 * 1024 : 12 * 1024 * 1024;
+    if (file.size > maxBytes) throw new Error(isVideo ? "Video must be 100 MB or smaller." : "Image must be 12 MB or smaller.");
+    var ext = (file.name.split(".").pop() || (isImage ? "jpg" : "mp4")).toLowerCase().replace(/[^a-z0-9]/g, "");
+    var path = uid + "/" + Date.now() + "-" + tag + "." + ext;
+    var result = await sb.storage.from("evidence").upload(path, file, { contentType: file.type, upsert: false });
+    if (result.error) throw result.error;
+    return { path: path, kind: isImage ? "image" : "video" };
+  }
   async function uploadPhoto(file, uid, tag) {
-    if (!file) return "";
-    var b = await shrink(file), p = uid + "/" + Date.now() + "-" + tag + ".jpg";
-    var r = await sb.storage.from("evidence").upload(p, b, { contentType: "image/jpeg" });
-    if (r.error) throw r.error;
-    return p;
+    var item = await uploadEvidence(file, uid, tag);
+    return item ? item.path : "";
   }
   async function signedMap(paths) {
     paths = paths.filter(Boolean); var m = {}; if (!paths.length) return m;
@@ -92,5 +102,5 @@
       h("small", { text: x.lga + " / " + x.ward + " / " + x.pu + " \u00b7 " + x.agent_name + " \u00b7 " + fmt(x.created_at) })]);
     c.addEventListener("click", fn); return c;
   }
-  window.App = { C: C, sb: sb, ok: ok, LGAS: LGAS, URG: URG, STAT: STAT, $: $, h: h, fmt: fmt, cap: cap, msg: msg, toast: toast, modal: modal, notConfigured: notConfigured, opts: opts, genPasscode: genPasscode, navbar: navbar, logout: logout, setOk: setOk, guardAgent: guardAgent, guardAdmin: guardAdmin, uploadPhoto: uploadPhoto, signedMap: signedMap, incCard: incCard };
+  window.App = { C: C, sb: sb, ok: ok, LGAS: LGAS, URG: URG, STAT: STAT, $: $, h: h, fmt: fmt, cap: cap, msg: msg, toast: toast, modal: modal, notConfigured: notConfigured, opts: opts, genPasscode: genPasscode, navbar: navbar, logout: logout, setOk: setOk, guardAgent: guardAgent, guardAdmin: guardAdmin, uploadPhoto: uploadPhoto, uploadEvidence: uploadEvidence, signedMap: signedMap, incCard: incCard };
 })();
