@@ -1,35 +1,12 @@
-<!DOCTYPE html>
-<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover"><title>Results received · Polling Agent System</title><meta name="theme-color" content="#0b5d33"><link rel="stylesheet" href="/assets/css/style.css"></head>
-<body><div id="nav"></div><main id="main">
-<h1>Results received</h1>
-<div class="tools"><select id="lg" aria-label="Filter by LGA"></select><input id="q" type="search" placeholder="Search ward, polling unit or agent" aria-label="Search results"></div>
-<p class="sub" id="sm"></p><div id="ls"></div>
-</main>
-<script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2.45.4/dist/umd/supabase.min.js"></script>
-<script src="/assets/js/config.js"></script>
-<script src="/assets/js/app.js"></script>
-<script>
-App.navbar('admin','results');var $=App.$,h=App.h,sb=App.sb,R=[],U={},MIS={};var P=[['pdp','PDP'],['apc','APC'],['adc','ADC'],['others','Others']];
-function line(r){return P.map(function(p){return p[1]+' '+r[p[0]]}).join(' \u00b7 ')+' \u00b7 Rejected '+r.rejected}
-App.guardAdmin().then(async function(){
- App.opts($('#lg'),App.LGAS,'All LGAs');
- var d=await sb.from('results').select('*').order('lga').order('ward').order('pu');R=d.data||[];
- U=await App.signedMap(R.map(function(r){return r.photo_path}));
- var g={};R.forEach(function(r){var k=r.lga+'|'+r.ward+'|'+r.pu;(g[k]=g[k]||[]).push(r)});
- Object.keys(g).forEach(function(k){var l=g[k];MIS[k]=l.length>1&&!l.every(function(x){return line(x)===line(l[0])})});
- function render(){var lg=$('#lg').value,q=$('#q').value.toLowerCase(),ls=$('#ls');ls.innerHTML='';
-  var L=R.filter(function(r){return(!lg||r.lga===lg)&&(!q||[r.ward,r.pu,r.agent_name].join(' ').toLowerCase().indexOf(q)>-1)});
-  $('#sm').textContent=L.length+' result sheet'+(L.length===1?'':'s')+' shown.';
-  if(!L.length)ls.appendChild(h('p',{"class":'empty',text:'No results yet.'}));
-  var by={};L.forEach(function(r){((by[r.lga]=by[r.lga]||{})[r.ward]=by[r.lga][r.ward]||[]).push(r)});
-  Object.keys(by).forEach(function(lga){var dt=h('details',{"class":'lga',open:'open'},[h('summary',{text:lga})]);
-   Object.keys(by[lga]).forEach(function(w){dt.appendChild(h('h3',{text:'Ward: '+w}));
-    by[lga][w].forEach(function(r){var k=r.lga+'|'+r.ward+'|'+r.pu,u=U[r.photo_path];
-     var b=h('button',{"class":'unit',type:'button'},[u?h('img',{src:u,alt:'Result sheet',loading:'lazy'}):h('div',{"class":'thumb'}),
-      h('div',{"class":'t'},[h('b',{text:r.pu}),h('small',{text:r.agent_name+' \u00b7 '+App.fmt(r.created_at)}),h('small',{text:line(r)})]),
-      MIS[k]?h('span',{"class":'pill bad',text:'Mismatch'}):null]);
-     b.addEventListener('click',function(){var c=h('div',{},[h('p',{"class":'sub',text:r.lga+' / '+r.ward+' / '+r.pu+' \u00b7 '+r.agent_name}),h('p',{text:line(r)}),u?h('img',{"class":'ev',src:u,alt:'Result sheet photo'}):h('p',{"class":'empty',text:'No photo.'})]);if(MIS[k])c.appendChild(h('p',{"class":'msg bad',text:'Another agent at this unit submitted different figures.'}));App.modal('Result sheet',c)});
-     dt.appendChild(b)})});ls.appendChild(dt)})}
- $('#lg').addEventListener('change',render);$('#q').addEventListener('input',render);render();
-}).catch(function(e){if(e)console.error(e)});
+<!DOCTYPE html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover"><title>Results received · Polling Agent System</title><link rel="stylesheet" href="/assets/css/style.css"></head>
+<body><div id="nav"></div><main id="main"><h1>Results and correction requests</h1><section class="card"><h2>Pending correction requests</h2><div id="corrections">Loading…</div></section>
+<div class="tools"><select id="lg" aria-label="Filter by LGA"></select><select id="status"><option value="all">All verification statuses</option><option value="pending">Pending</option><option value="verified">Verified</option><option value="disputed">Disputed</option></select><input id="q" type="search" placeholder="Search ward, polling unit or agent"></div><p class="sub" id="sm"></p><div id="ls"></div></main>
+<script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2.45.4/dist/umd/supabase.min.js"></script><script src="/assets/js/config.js"></script><script src="/assets/js/app.js"></script><script>
+App.navbar('admin','results');var $=App.$,h=App.h,sb=App.sb,R=[],REQ=[],P=[['pdp','PDP'],['apc','APC'],['adc','ADC'],['others','Others'],['rejected','Rejected']];function line(r){return P.map(p=>p[1]+' '+r[p[0]]).join(' · ')}
+App.guardAdmin().then(async function(){App.opts($('#lg'),App.LGAS,'All LGAs');
+ async function load(){var a=await Promise.all([sb.from('results').select('*').order('lga').order('ward').order('pu'),sb.from('result_correction_requests').select('*,results(agent_name,lga,ward,pu)').eq('status','pending').order('created_at')]);if(a[0].error)throw a[0].error;R=a[0].data||[];REQ=a[1].data||[];renderRequests();render()}
+ function renderRequests(){var box=$('#corrections');box.innerHTML='';if(!REQ.length){box.textContent='No pending correction requests.';return}REQ.forEach(x=>{var r=x.results||{},c=h('div',{'class':'ag'},[h('b',{text:(r.agent_name||'Agent')+' · '+(r.lga||'')+'/'+(r.ward||'')+'/'+(r.pu||'')}),h('p',{text:x.requested_field.toUpperCase()+': '+x.old_value+' → '+x.requested_value}),h('p',{text:'Reason: '+x.reason})]);var note=h('input',{placeholder:'Admin note (optional)'});c.appendChild(note);c.appendChild(h('div',{'class':'btns'},[h('button',{'class':'btn sm',text:'Approve and apply',onclick:async()=>{var update={};update[x.requested_field]=x.requested_value;update.updated_at=new Date().toISOString();if(x.requested_field!=='rejected'){}var u=await sb.from('results').update(update).eq('id',x.result_id);if(u.error)return App.toast(u.error.message,'critical');var log=await sb.from('result_audit_logs').insert({result_id:x.result_id,changed_by:(await sb.auth.getUser()).data.user.id,field_name:x.requested_field,old_value:String(x.old_value),new_value:String(x.requested_value),change_reason:x.reason+' | Admin: '+(note.value||'Approved correction')});if(log.error)return App.toast('Value applied, but audit log failed: '+log.error.message,'critical');var done=await sb.from('result_correction_requests').update({status:'approved',admin_note:note.value||null,reviewed_by:(await sb.auth.getUser()).data.user.id,reviewed_at:new Date().toISOString()}).eq('id',x.id);if(done.error)return App.toast(done.error.message,'critical');App.toast('Correction approved and applied.');load()} }),h('button',{'class':'btn red sm',text:'Reject',onclick:async()=>{var user=(await sb.auth.getUser()).data.user;var z=await sb.from('result_correction_requests').update({status:'rejected',admin_note:note.value||null,reviewed_by:user.id,reviewed_at:new Date().toISOString()}).eq('id',x.id);if(z.error)App.toast(z.error.message,'critical');else{App.toast('Request rejected.');load()}}})]));box.appendChild(c)})}
+ function render(){var lg=$('#lg').value,q=$('#q').value.toLowerCase(),st=$('#status').value,ls=$('#ls');ls.innerHTML='';var L=R.filter(r=>(!lg||r.lga===lg)&&(st==='all'||r.verification_status===st)&&(!q||[r.ward,r.pu,r.agent_name].join(' ').toLowerCase().includes(q)));$('#sm').textContent=L.length+' result sheets shown.';if(!L.length){ls.textContent='No results found.';return}L.forEach(r=>{var c=h('div',{'class':'ag'},[h('h3',{text:r.lga+' / '+r.ward+' / '+r.pu}),h('p',{text:r.agent_name+' · '+App.fmt(r.created_at)}),h('p',{text:line(r)}),h('span',{'class':'pill '+(r.verification_status==='verified'?'ok':'warn'),text:r.verification_status||'pending'})]);var status=h('select');[['pending','Pending'],['verified','Verified'],['disputed','Disputed']].forEach(x=>status.appendChild(h('option',{value:x[0],text:x[1]})));status.value=r.verification_status||'pending';var save=h('button',{'class':'btn sm',text:'Save status',onclick:async()=>{var u=await sb.from('results').update({verification_status:status.value,verified_by:status.value==='verified'?(await sb.auth.getUser()).data.user.id:null,verified_at:status.value==='verified'?new Date().toISOString():null}).eq('id',r.id);if(u.error)App.toast(u.error.message,'critical');else{App.toast('Verification status updated.');load()}}});c.appendChild(h('div',{'class':'btns'},[status,save]));ls.appendChild(c)})}
+ $('#lg').addEventListener('change',render);$('#status').addEventListener('change',render);$('#q').addEventListener('input',render);load().catch(e=>App.toast(e.message,'critical'));
+}).catch(e=>{if(e)console.error(e)});
 </script></body></html>

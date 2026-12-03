@@ -1,36 +1,32 @@
 <!DOCTYPE html>
-<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover"><title>Dashboard · Polling Agent System</title><meta name="theme-color" content="#0b5d33"><link rel="stylesheet" href="/assets/css/style.css"></head>
+<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover"><title>Dashboard · Polling Agent System</title><link rel="stylesheet" href="/assets/css/style.css"></head>
 <body><div id="nav"></div><main id="main">
-<h1>Dashboard</h1><div id="al"></div>
-<div class="grid g4" id="st" style="margin-bottom:16px"></div>
+<h1>Election monitoring dashboard</h1><p class="sub">Vote totals below include verified polling-unit results only.</p>
+<div class="grid g4" id="st" style="margin:16px 0"></div>
+<div class="grid g2"><section class="card"><h2>Vote share by party</h2><div class="chart-wrap"><canvas id="pie"></canvas></div></section><section class="card"><h2>Total votes by party</h2><div class="chart-wrap"><canvas id="bars"></canvas></div></section></div>
 <div class="card"><h2>Agent coverage</h2><div class="bar"><i id="bar" style="width:0"></i></div><p class="sub" id="cv"></p></div>
 <div class="card"><h2>Latest incidents</h2><div id="li"></div><a class="btn alt sm" href="/admin/incidents">All incidents</a></div>
 </main>
-<script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2.45.4/dist/umd/supabase.min.js"></script>
-<script src="/assets/js/config.js"></script>
-<script src="/assets/js/app.js"></script>
+<script src="https://cdn.jsdelivr.net/npm/chart.js@4.4.7/dist/chart.umd.min.js"></script><script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2.45.4/dist/umd/supabase.min.js"></script><script src="/assets/js/config.js"></script><script src="/assets/js/app.js"></script>
 <script>
-App.navbar('admin','dashboard');var $=App.$,h=App.h,sb=App.sb;
-function stat(n,l,c){return h('div',{"class":'stat '+(c||'')},[h('b',{text:String(n)}),h('span',{text:l})])}
-App.guardAdmin().then(function(){
+App.navbar('admin','dashboard');var $=App.$,h=App.h,sb=App.sb,pieChart=null,barChart=null;
+function stat(n,l,c){return h('div',{'class':'stat '+(c||'')},[h('b',{text:Number(n||0).toLocaleString()}),h('span',{text:l})])}
+App.guardAdmin().then(async function(){
  async function load(){
-  var r=await Promise.all([sb.from('agents').select('id,checked_in'),sb.from('incidents').select('*').order('created_at',{ascending:false}),sb.from('results').select('lga,ward,pu')]);
-  var A=r[0].data||[],I=r[1].data||[],R=r[2].data||[],P=App.C.PLANNED_AGENTS||0;
-  var urgent=I.filter(function(x){return x.status==='new'&&(x.urgency==='high'||x.urgency==='critical')});
-  var units={};R.forEach(function(x){units[x.lga+'|'+x.ward+'|'+x.pu]=1});
-  var st=$('#st');st.innerHTML='';
-  st.appendChild(stat(A.length,'agents registered'));st.appendChild(stat(A.filter(function(a){return a.checked_in}).length,'checked in'));
-  st.appendChild(stat(R.length,'result sheets received'));st.appendChild(stat(Object.keys(units).length,'polling units reporting'));
-  st.appendChild(stat(I.length,'incidents reported','w'));st.appendChild(stat(urgent.length,'urgent and unreviewed','r'));
-  $('#bar').style.width=Math.min(100,P?A.length/P*100:0)+'%';$('#cv').textContent=A.length+' agents registered'+(P?' of '+P.toLocaleString()+' planned':'')+'.';
-  var al=$('#al');al.innerHTML='';
-  if(urgent.length){var bx=h('div',{"class":'alertbar',role:'alert'},[h('h2',{text:'\u26a0 '+urgent.length+' urgent incident'+(urgent.length>1?'s':'')+' need attention'})]);
-   urgent.slice(0,5).forEach(function(x){bx.appendChild(App.incCard(x,function(){location.href='/admin/incidents?id='+x.id}))});al.appendChild(bx)}
-  var li=$('#li');li.innerHTML='';if(!I.length)li.appendChild(h('p',{"class":'empty',text:'No incidents reported.'}));
-  I.slice(0,8).forEach(function(x){li.appendChild(App.incCard(x,function(){location.href='/admin/incidents?id='+x.id}))});
-  document.title=(urgent.length?'('+urgent.length+') ':'')+'Dashboard · Polling Agent System';
+  var q=await Promise.all([sb.from('agents').select('id,checked_in,lga,ward,pu'),sb.from('incidents').select('*').order('created_at',{ascending:false}).limit(100),sb.from('results').select('pdp,apc,adc,others,rejected,lga,ward,pu').eq('verification_status','verified'),sb.from('polling_units').select('id,lga,ward,pu')]);
+  q.forEach(function(x){if(x.error)console.warn(x.error.message)});
+  var A=q[0].data||[],I=q[1].data||[],R=q[2].data||[],units=q[3].data||[],checked=A.filter(x=>x.checked_in).length;
+  var assigned=new Set(A.map(x=>[x.lga,x.ward,x.pu].join('|'))),covered=units.filter(x=>assigned.has([x.lga,x.ward,x.pu].join('|'))).length;
+  var totals={pdp:0,apc:0,adc:0,others:0,rejected:0};R.forEach(x=>Object.keys(totals).forEach(k=>totals[k]+=Number(x[k]||0)));
+  var valid=totals.pdp+totals.apc+totals.adc+totals.others,all=valid+totals.rejected;
+  var st=$('#st');st.innerHTML='';[[A.length,'Registered agents'],[checked,'Agents checked in'],[A.length-checked,'Not checked in'],[units.length-covered,'Polling units without agents'],[R.length,'Verified result sheets'],[valid,'Valid votes'],[totals.rejected,'Rejected ballots'],[all,'Total ballots']].forEach(x=>st.appendChild(stat(x[0],x[1])));
+  $('#bar').style.width=(units.length?Math.min(100,covered/units.length*100):0)+'%';$('#cv').textContent=covered+' of '+units.length+' registered polling units have at least one assigned agent. '+(units.length?'':'Import the official polling-unit register to calculate this metric.');
+  var labels=['PDP','APC','ADC','Others'],values=[totals.pdp,totals.apc,totals.adc,totals.others];
+  if(pieChart)pieChart.destroy();if(barChart)barChart.destroy();
+  pieChart=new Chart($('#pie'),{type:'pie',data:{labels:labels,datasets:[{data:values}]},options:{responsive:true,maintainAspectRatio:false,plugins:{legend:{position:'bottom'}}}});
+  barChart=new Chart($('#bars'),{type:'bar',data:{labels:labels,datasets:[{label:'Votes',data:values}]},options:{responsive:true,maintainAspectRatio:false,scales:{y:{beginAtZero:true}}}});
+  var urgent=I.filter(x=>x.status==='new'&&(x.urgency==='high'||x.urgency==='critical'));var li=$('#li');li.innerHTML='';if(!I.length)li.appendChild(h('p',{'class':'empty',text:'No incidents reported.'}));I.slice(0,6).forEach(x=>li.appendChild(App.incCard(x,()=>location.href='/admin/incidents?id='+x.id)));
  }
  load();setInterval(load,30000);
- sb.channel('inc-alerts').on('postgres_changes',{event:'INSERT',schema:'public',table:'incidents'},function(p){App.toast('New '+p.new.urgency+' incident: '+p.new.type,p.new.urgency);load()}).subscribe();
-}).catch(function(e){if(e)console.error(e)});
+}).catch(e=>{if(e)console.error(e)});
 </script></body></html>
