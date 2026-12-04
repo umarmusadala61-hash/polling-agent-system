@@ -13,8 +13,8 @@
 <script>
 App.navbar('agent','profile');var $=App.$,h=App.h,sb=App.sb;
 App.guardAgent().then(async function(ctx){var a=ctx.agent;
- $('#nm').textContent=a.full_name;var dl=$('#dl');
- [['Username',a.username],['Email',a.email],['Phone',a.phone||'-'],['LGA',a.lga],['Ward',a.ward],['Polling unit',a.pu]].forEach(function(x){dl.appendChild(h('dt',{text:x[0]}));dl.appendChild(h('dd',{text:x[1]}))});
+ $('#nm').textContent=a.full_name;if(!a.lga){$('#ci').disabled=true;App.msg($('#co'),'You are not assigned to a polling unit right now. Contact the campaign administrators.','warn')}var dl=$('#dl');
+ [['Username',a.username],['Email',a.email],['Phone',a.phone||'-'],['LGA',a.lga||'Not assigned'],['Ward',a.ward||'-'],['Polling unit',a.pu||'-']].forEach(function(x){dl.appendChild(h('dt',{text:x[0]}));dl.appendChild(h('dd',{text:x[1]}))});
  function ci(t){$('#cs').textContent=t?'Checked in '+App.fmt(t):'Not checked in yet.';$('#ci').textContent=t?'Check in again':'Check in at polling unit'}ci(a.checked_in);
  $('#ci').onclick=async function(){var r=await sb.rpc('agent_check_in');if(r.error)return App.msg($('#co'),r.error.message,'bad');ci(new Date().toISOString());App.msg($('#co'),'Checked in.','ok')};
  var rs=await sb.from('results').select('id',{count:'exact',head:true}).eq('agent_id',a.id),ic=await sb.from('incidents').select('id',{count:'exact',head:true}).eq('agent_id',a.id);
