@@ -102,5 +102,40 @@
       h("small", { text: x.lga + " / " + x.ward + " / " + x.pu + " \u00b7 " + x.agent_name + " \u00b7 " + fmt(x.created_at) })]);
     c.addEventListener("click", fn); return c;
   }
-  window.App = { C: C, sb: sb, ok: ok, LGAS: LGAS, URG: URG, STAT: STAT, $: $, h: h, fmt: fmt, cap: cap, msg: msg, toast: toast, modal: modal, notConfigured: notConfigured, opts: opts, genPasscode: genPasscode, navbar: navbar, logout: logout, setOk: setOk, guardAgent: guardAgent, guardAdmin: guardAdmin, uploadPhoto: uploadPhoto, uploadEvidence: uploadEvidence, signedMap: signedMap, incCard: incCard };
+
+  // ---- polling-unit assignment helpers ----
+  // Reads every row of a query, 1000 at a time (Supabase returns at most 1000 per request).
+  // mk() must return a NEW query each call. The first page is requested without .range().
+  async function fetchAll(mk) {
+    var out = [], from = 0, r = await mk();
+    for (;;) {
+      if (r.error) throw r.error;
+      out = out.concat(r.data || []);
+      if (!r.data || r.data.length < 1000) return out;
+      from += 1000; r = await mk().range(from, from + 999);
+    }
+  }
+  // Fills three dependent selects (LGA > ward > polling unit) from [{id,lga,ward,pu}].
+  // Option value of the unit select is the polling_units id. label(u) customises the unit text.
+  function unitCascade(units, S, label) {
+    var prevL = S.lga.value, prevW = S.ward.value, by = {};
+    function fill(sel, ph, items) { sel.innerHTML = ""; sel.appendChild(h("option", { value: "", text: ph })); items.forEach(function (x) { sel.appendChild(h("option", { value: x[0], text: x[1] })); }); sel.disabled = !items.length; }
+    function names(o) { return Object.keys(o).sort(function (a, b) { return a.localeCompare(b); }); }
+    units.forEach(function (u) { by[u.lga] = by[u.lga] || {}; (by[u.lga][u.ward] = by[u.lga][u.ward] || []).push(u); });
+    function fillUnits() { var l = (by[S.lga.value] || {})[S.ward.value] || []; fill(S.pu, "Select polling unit", l.map(function (u) { return [u.id, label ? label(u) : u.pu]; })); }
+    function fillWards() { var l = by[S.lga.value] || {}; fill(S.ward, "Select ward", names(l).map(function (w) { return [w, w]; })); fillUnits(); }
+    fill(S.lga, "Select LGA", names(by).map(function (l) { return [l, l]; }));
+    S.lga.onchange = fillWards; S.ward.onchange = fillUnits;
+    fillWards();
+    if (prevL && by[prevL]) { S.lga.value = prevL; fillWards(); if (prevW && by[prevL][prevW]) { S.ward.value = prevW; fillUnits(); } }
+  }
+  // For agent pages that need a polling unit: shows a notice and hides the forms if the agent has none.
+  function blockIfUnassigned(ctx) {
+    if (ctx.agent.lga) return false;
+    var m = $("#main");
+    m.insertBefore(h("div", { "class": "msg warn", text: "You are not assigned to a polling unit right now. Please contact the campaign administrators. Your account and past submissions are safe." }), m.children[1] || null);
+    Array.prototype.forEach.call(m.querySelectorAll(".card"), function (c) { c.hidden = true; });
+    return true;
+  }
+  window.App = { C: C, sb: sb, ok: ok, LGAS: LGAS, URG: URG, STAT: STAT, $: $, h: h, fmt: fmt, cap: cap, msg: msg, toast: toast, modal: modal, notConfigured: notConfigured, opts: opts, genPasscode: genPasscode, navbar: navbar, logout: logout, setOk: setOk, guardAgent: guardAgent, guardAdmin: guardAdmin, uploadPhoto: uploadPhoto, uploadEvidence: uploadEvidence, signedMap: signedMap, incCard: incCard, fetchAll: fetchAll, unitCascade: unitCascade, blockIfUnassigned: blockIfUnassigned };
 })();
