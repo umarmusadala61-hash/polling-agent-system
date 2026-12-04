@@ -2,48 +2,165 @@
 <html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover"><title>Manage agents · Polling Agent System</title><meta name="theme-color" content="#0b5d33"><link rel="stylesheet" href="/assets/css/style.css"></head>
 <body><div id="nav"></div><main id="main">
 <h1>Manage agents</h1>
-<div class="tools"><input id="q" type="search" placeholder="Search name, username, email, ward or unit" aria-label="Search agents"><button class="btn" id="add" type="button" style="margin:0">Add agent</button></div>
+<div class="btns" role="tablist" style="margin:0 0 12px"><button class="btn sm" id="v_agents" type="button">Agents</button><button class="btn sm alt" id="v_units" type="button">Polling units</button><button class="btn sm alt" id="v_hist" type="button">Assignment history</button></div>
+<div class="tools" id="tools"></div>
 <div id="ls"></div>
-<div class="card" style="margin-top:20px"><h2>Feedback from agents</h2><div id="fb"></div></div>
+<div class="card" id="fbc" style="margin-top:20px"><h2>Feedback from agents</h2><div id="fb"></div></div>
 </main>
 <script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2.45.4/dist/umd/supabase.min.js"></script>
 <script src="/assets/js/config.js"></script>
 <script src="/assets/js/app.js"></script>
 <script>
-App.navbar('admin','agents');var $=App.$,h=App.h,sb=App.sb,AG=[];
+App.navbar('admin','agents');var $=App.$,h=App.h,sb=App.sb;
+var AG=[],AGM={},UN=[],UM={},AM={},BY={},HIST=null,histAgent=null,view='agents',limit=100,F={q:'',lg:'',st:''};
+function unitText(u){return u?u.lga+' / '+u.ward+' / '+u.pu:'Not assigned'}
+function plural(n){return n+' agent'+(n===1?'':'s')}
+function srcText(x){return x?(x.source==='self'?'Self-registered':'Assigned by admin'):''}
+function rpcFail(out,r){App.msg(out,(r.error&&r.error.message)||'Action failed','bad')}
 App.guardAdmin().then(function(){
- function render(){var q=$('#q').value.toLowerCase(),ls=$('#ls');ls.innerHTML='';
-  var L=AG.filter(function(a){return !q||[a.full_name,a.username,a.email,a.ward,a.pu,a.lga].join(' ').toLowerCase().indexOf(q)>-1});
-  if(!L.length)ls.appendChild(h('p',{"class":'empty',text:'No agents found.'}));
-  L.forEach(function(a){
-   var c=h('div',{"class":'ag'},[h('h3',{text:a.full_name}),h('dl',{"class":'dl'},[h('dt',{text:'Username'}),h('dd',{text:a.username}),h('dt',{text:'Email'}),h('dd',{text:a.email}),h('dt',{text:'Phone'}),h('dd',{text:a.phone||'-'}),h('dt',{text:'Passcode'}),h('dd',{text:a.passcode}),h('dt',{text:'Unit'}),h('dd',{text:a.lga+' / '+a.ward+' / '+a.pu}),h('dt',{text:'Check-in'}),h('dd',{text:a.checked_in?App.fmt(a.checked_in):'Not yet'})])]);
-   c.appendChild(h('div',{"class":'btns'},[
-    h('button',{"class":'btn alt sm',type:'button',text:a.trained?'Trained \u2713':'Mark trained',onclick:async function(){await sb.from('agents').update({trained:!a.trained}).eq('id',a.id);load()}}),
-    h('button',{"class":'btn alt sm',type:'button',text:'Stipend: '+a.stipend,onclick:async function(){await sb.from('agents').update({stipend:a.stipend==='Paid'?'Pending':'Paid'}).eq('id',a.id);load()}}),
-    h('button',{"class":'btn alt sm',type:'button',text:'Send password reset',onclick:async function(){var r=await sb.auth.resetPasswordForEmail(a.email,{redirectTo:location.origin+'/reset'});App.toast(r.error?r.error.message:'Reset email sent to '+a.email)}}),
-    h('button',{"class":'btn red sm',type:'button',text:'Remove',onclick:async function(){if(!confirm('Remove '+a.full_name+'? They will lose portal access.'))return;var r=await sb.from('agents').delete().eq('id',a.id);if(r.error)App.toast(r.error.message);load()}})]));
-   ls.appendChild(c)})}
- async function load(){var r=await Promise.all([sb.from('agents').select('*').order('created_at',{ascending:false}),sb.from('feedback').select('*').order('created_at',{ascending:false}).limit(50)]);
-  AG=r[0].data||[];render();var f=$('#fb');f.innerHTML='';var F=r[1].data||[];if(!F.length)f.appendChild(h('p',{"class":'empty',text:'No feedback yet.'}));
-  F.forEach(function(x){f.appendChild(h('div',{"class":'ag'},[h('b',{text:x.agent_name}),h('small',{text:' \u00b7 '+x.email+' \u00b7 '+App.fmt(x.created_at),style:'color:var(--mut)'}),h('p',{text:x.message,style:'margin:6px 0 0'})]))})}
- $('#q').addEventListener('input',render);load();
- $('#add').onclick=function(){
-  var f=h('form',{novalidate:'true'}),out=h('div',{role:'alert'});
-  function fld(id,l,t){return h('div',{},[h('label',{"for":id,text:l}),h('input',{id:id,type:t||'text'})])}
-  var lga=h('select',{id:'a_lga'});App.opts(lga,App.LGAS,'Select LGA');
-  [fld('a_fn','Full name'),fld('a_un','Username'),fld('a_em','Email','email'),fld('a_ph','Phone','tel'),fld('a_pw','Temporary password (min 8)','text'),h('label',{"for":'a_lga',text:'LGA'}),lga,fld('a_wd','Ward'),fld('a_pu','Polling unit')].forEach(function(x){f.appendChild(x)});
-  var b=h('button',{"class":'btn block',type:'submit',text:'Create agent'});f.appendChild(b);f.appendChild(out);
-  var close=App.modal('Add agent',f);
+ // ---------- data ----------
+ async function load(){
+  try{
+   var r=await Promise.all([
+    App.fetchAll(function(){return sb.from('agents').select('*').order('created_at',{ascending:false}).order('id')}),
+    App.fetchAll(function(){return sb.from('agent_assignments').select('*').is('ended_at',null).order('id')}),
+    App.fetchAll(function(){return sb.from('polling_units').select('id,lga,ward,pu').order('lga').order('ward').order('pu').order('id')}),
+    sb.from('feedback').select('*').order('created_at',{ascending:false}).limit(50)]);
+   AG=r[0];AGM={};AG.forEach(function(a){AGM[a.id]=a});
+   AM={};BY={};r[1].forEach(function(x){AM[x.agent_id]=x;(BY[x.polling_unit_id]=BY[x.polling_unit_id]||[]).push(x.agent_id)});
+   UN=r[2];UM={};UN.forEach(function(u){UM[u.id]=u});fillLga();
+   var f=$('#fb');f.innerHTML='';var Fb=r[3].data||[];if(!Fb.length)f.appendChild(h('p',{'class':'empty',text:'No feedback yet.'}));
+   Fb.forEach(function(x){f.appendChild(h('div',{'class':'ag'},[h('b',{text:x.agent_name}),h('small',{text:' \u00b7 '+x.email+' \u00b7 '+App.fmt(x.created_at),style:'color:var(--mut)'}),h('p',{text:x.message,style:'margin:6px 0 0'})]))});
+  }catch(err){$('#ls').textContent='Could not load data: '+(err&&err.message||'error');return}
+  list();
+ }
+ // ---------- views ----------
+ function fillLga(){var s=$('#f_lg');if(!s)return;var keep=F.lg,L={};UN.forEach(function(u){L[u.lga]=1});s.innerHTML='';App.opts(s,Object.keys(L).sort(),'All LGAs');s.value=keep}
+ function setView(v){
+  view=v;F={q:'',lg:'',st:''};limit=100;
+  ['agents','units','hist'].forEach(function(k){$('#v_'+k).className='btn sm'+(k===v?'':' alt')});
+  $('#fbc').hidden=v!=='agents';
+  var t=$('#tools');t.innerHTML='';
+  t.appendChild(h('input',{type:'search',placeholder:v==='hist'?'Search history':'Search name, username, email, LGA, ward or unit','aria-label':'Search',oninput:function(){F.q=this.value.toLowerCase();limit=100;list()}}));
+  if(v!=='hist'){t.appendChild(h('select',{id:'f_lg','aria-label':'Filter by LGA',onchange:function(){F.lg=this.value;limit=100;list()}}));fillLga()}
+  var o=v==='agents'?[['','All agents'],['assigned','With a unit'],['unassigned','No unit']]:v==='units'?[['','All units'],['empty','No agent'],['one','One agent'],['multi','Two or more agents']]:[['','All actions'],['self_registration','Self-registration'],['admin_assignment','Admin assignment'],['transfer','Transfer'],['removal','Removal'],['backfill','Migration backfill']];
+  var st=h('select',{'aria-label':'Filter',onchange:function(){F.st=this.value;limit=100;list()}});o.forEach(function(x){st.appendChild(h('option',{value:x[0],text:x[1]}))});t.appendChild(st);
+  if(v==='agents')t.appendChild(h('button',{'class':'btn',type:'button',style:'margin:0',text:'Add agent',onclick:openAdd}));
+  if(v==='hist')loadHist();else list();
+ }
+ function list(){var ls=$('#ls');ls.innerHTML='';if(view==='agents')listAgents(ls);else if(view==='units')listUnits(ls);else listHist(ls)}
+ function more(ls,total){if(total>limit)ls.appendChild(h('button',{'class':'btn alt sm',type:'button',text:'Show more ('+(total-limit)+' remaining)',onclick:function(){limit+=100;list()}}))}
+ // ---------- agents ----------
+ function listAgents(ls){
+  var L=AG.filter(function(a){var u=UM[AM[a.id]&&AM[a.id].polling_unit_id];
+   if(F.st==='assigned'&&!AM[a.id])return false;if(F.st==='unassigned'&&AM[a.id])return false;
+   if(F.lg&&(!u||u.lga!==F.lg))return false;
+   return !F.q||[a.full_name,a.username,a.email,u&&u.lga,u&&u.ward,u&&u.pu].join(' ').toLowerCase().indexOf(F.q)>-1});
+  if(!L.length)ls.appendChild(h('p',{'class':'empty',text:'No agents found.'}));
+  L.slice(0,limit).forEach(function(a){var as=AM[a.id],u=as&&UM[as.polling_unit_id];
+   var c=h('div',{'class':'ag'},[h('h3',{text:a.full_name}),h('dl',{'class':'dl'},[h('dt',{text:'Username'}),h('dd',{text:a.username}),h('dt',{text:'Email'}),h('dd',{text:a.email}),h('dt',{text:'Phone'}),h('dd',{text:a.phone||'-'}),h('dt',{text:'Passcode'}),h('dd',{text:a.passcode}),
+    h('dt',{text:'Unit'}),h('dd',{text:unitText(u)+(as?' ('+srcText(as)+')':'')}),h('dt',{text:'Check-in'}),h('dd',{text:a.checked_in?App.fmt(a.checked_in):'Not yet'})])]);
+   var b=[
+    h('button',{'class':'btn alt sm',type:'button',text:a.trained?'Trained \u2713':'Mark trained',onclick:async function(){await sb.from('agents').update({trained:!a.trained}).eq('id',a.id);load()}}),
+    h('button',{'class':'btn alt sm',type:'button',text:'Stipend: '+a.stipend,onclick:async function(){await sb.from('agents').update({stipend:a.stipend==='Paid'?'Pending':'Paid'}).eq('id',a.id);load()}}),
+    h('button',{'class':'btn alt sm',type:'button',text:'Send password reset',onclick:async function(){var r=await sb.auth.resetPasswordForEmail(a.email,{redirectTo:location.origin+'/reset'});App.toast(r.error?r.error.message:'Reset email sent to '+a.email)}}),
+    h('button',{'class':'btn alt sm',type:'button',text:as?'Transfer':'Assign to unit',onclick:function(){openMove(a,as?'transfer':'assign')}})];
+   if(as)b.push(h('button',{'class':'btn red sm',type:'button',text:'Remove from unit',onclick:function(){openRemove(a)}}));
+   b.push(h('button',{'class':'btn alt sm',type:'button',text:'History',onclick:function(){histAgent=a.id;setView('hist')}}));
+   c.appendChild(h('div',{'class':'btns'},b));ls.appendChild(c)});
+  more(ls,L.length);
+ }
+ // ---------- polling units ----------
+ function listUnits(ls){
+  var L=UN.filter(function(u){var ids=BY[u.id]||[],n=ids.length;
+   if(F.lg&&u.lga!==F.lg)return false;
+   if(F.st==='empty'&&n)return false;if(F.st==='one'&&n!==1)return false;if(F.st==='multi'&&n<2)return false;
+   return !F.q||[u.lga,u.ward,u.pu].concat(ids.map(function(i){return AGM[i]?AGM[i].full_name:''})).join(' ').toLowerCase().indexOf(F.q)>-1});
+  if(!L.length)ls.appendChild(h('p',{'class':'empty',text:'No polling units found.'}));
+  L.slice(0,limit).forEach(function(u){var ids=BY[u.id]||[];
+   var c=h('div',{'class':'ag'},[h('b',{text:u.pu}),h('small',{text:' \u00b7 '+u.lga+' / '+u.ward,style:'color:var(--mut)'}),' ',h('span',{'class':'pill '+(ids.length===0?'u-high':ids.length>1?'u-medium':'ok'),text:ids.length?plural(ids.length):'No agent'})]);
+   ids.forEach(function(i){var a=AGM[i];if(a)c.appendChild(h('p',{style:'margin:6px 0 0',text:a.full_name+' ('+a.username+') \u00b7 '+srcText(AM[i])}))});
+   c.appendChild(h('div',{'class':'btns'},[h('button',{'class':'btn alt sm',type:'button',text:'Assign an agent here',onclick:function(){openAssignHere(u)}})]));
+   ls.appendChild(c)});
+  more(ls,L.length);
+ }
+ // ---------- history ----------
+ var ACT={self_registration:'Self-registration',admin_assignment:'Admin assignment',transfer:'Transfer',removal:'Removal',backfill:'Migration backfill'};
+ async function loadHist(){var ls=$('#ls');ls.textContent='Loading history...';
+  var q=sb.from('agent_assignment_history').select('*').order('created_at',{ascending:false}).limit(500);if(histAgent)q=q.eq('agent_id',histAgent);
+  var r=await q;if(r.error){ls.textContent='Could not load history: '+r.error.message;return}HIST=r.data||[];list()}
+ function listHist(ls){
+  if(HIST===null){ls.textContent='Loading history...';return}
+  if(histAgent)ls.appendChild(h('div',{'class':'msg warn'},['Showing history for '+((AGM[histAgent]&&AGM[histAgent].full_name)||'one agent')+'. ',h('a',{href:'#',text:'Show everyone',onclick:function(e){e.preventDefault();histAgent=null;setView('hist')}})]));
+  var L=HIST.filter(function(x){if(F.st&&x.action!==F.st)return false;
+   return !F.q||[x.agent_name,x.old_lga,x.old_ward,x.old_pu,x.new_lga,x.new_ward,x.new_pu,x.reason,ACT[x.action]].join(' ').toLowerCase().indexOf(F.q)>-1});
+  if(!L.length)ls.appendChild(h('p',{'class':'empty',text:'No history found.'}));
+  L.slice(0,limit).forEach(function(x){var from=x.old_pu?x.old_lga+' / '+x.old_ward+' / '+x.old_pu:'-',to=x.new_pu?x.new_lga+' / '+x.new_ward+' / '+x.new_pu:'-';
+   ls.appendChild(h('div',{'class':'ag'},[h('b',{text:ACT[x.action]||x.action}),h('small',{text:' \u00b7 '+(x.agent_name||'Unknown agent')+' \u00b7 '+App.fmt(x.created_at)+' \u00b7 by '+(x.performed_by_role||'?'),style:'color:var(--mut)'}),
+    h('p',{style:'margin:6px 0 0',text:'From: '+from}),h('p',{style:'margin:2px 0 0',text:'To: '+to}),x.reason?h('p',{style:'margin:2px 0 0',text:'Reason: '+x.reason}):null]))});
+  more(ls,L.length);
+ }
+ // ---------- dialogs ----------
+ function field(id,label,type){return h('div',{},[h('label',{'for':id,text:label}),h('input',{id:id,type:type||'text'})])}
+ function reasonBox(){return h('textarea',{rows:'2',maxlength:'500',placeholder:'Reason (optional)','aria-label':'Reason'})}
+ function openMove(a,mode){
+  var cur=AM[a.id],f=h('form',{novalidate:'true'}),out=h('div',{role:'alert'}),note=h('p',{'class':'sub'});
+  var S={lga:h('select',{id:'m_l'}),ward:h('select',{id:'m_w'}),pu:h('select',{id:'m_p'})},why=reasonBox();
+  var b=h('button',{'class':'btn block',type:'submit',text:mode==='transfer'?'Review transfer':'Review assignment'});
+  [h('p',{'class':'sub',text:a.full_name+(cur?' is currently at '+unitText(UM[cur.polling_unit_id])+'.':' has no polling unit.')}),h('label',{'for':'m_l',text:'LGA'}),S.lga,h('label',{'for':'m_w',text:'Ward'}),S.ward,h('label',{'for':'m_p',text:'Polling unit (occupied units are allowed)'}),S.pu,note,why,b,out].forEach(function(x){f.appendChild(x)});
+  App.unitCascade(UN.filter(function(u){return !cur||u.id!==cur.polling_unit_id}),S,function(u){var n=(BY[u.id]||[]).length;return u.pu+(n?' ('+plural(n)+' already)':'')});
+  S.pu.addEventListener('change',function(){var n=(BY[S.pu.value]||[]).length;note.textContent=n?'This unit already has '+plural(n)+'. The new agent will be added alongside.':''});
+  var close=App.modal(mode==='transfer'?'Transfer agent':'Assign agent to a unit',f);
+  f.addEventListener('submit',async function(e){e.preventDefault();var u=UM[S.pu.value];if(!u)return App.msg(out,'Select a polling unit.','bad');
+   if(!confirm((mode==='transfer'?'Transfer ':'Assign ')+a.full_name+' to '+unitText(u)+'?'+(cur?'\nThey will be removed from '+unitText(UM[cur.polling_unit_id])+'.':'')))return;
+   b.disabled=true;App.msg(out,'Saving...','warn');
+   var r=await sb.rpc(mode==='transfer'?'admin_transfer_agent':'admin_assign_agent',mode==='transfer'?{p_agent_id:a.id,p_new_polling_unit_id:u.id,p_reason:why.value.trim()||null}:{p_agent_id:a.id,p_polling_unit_id:u.id,p_reason:why.value.trim()||null});
+   if(r.error){b.disabled=false;return rpcFail(out,r)}close();App.toast(a.full_name+(mode==='transfer'?' transferred.':' assigned.'));load()});
+ }
+ function openRemove(a){
+  var cur=AM[a.id],f=h('form',{novalidate:'true'}),out=h('div',{role:'alert'}),why=reasonBox();
+  var b=h('button',{'class':'btn red block',type:'submit',text:'Remove from polling unit'});
+  [h('p',{text:'Remove '+a.full_name+' from '+unitText(UM[cur.polling_unit_id])+'?'}),h('p',{'class':'sub',text:'Their account, results, incident reports, evidence files and feedback are kept. They will have no polling unit until you assign one. If nobody else is at this unit, it becomes open for self-registration again.'}),why,b,out].forEach(function(x){f.appendChild(x)});
+  var close=App.modal('Remove from polling unit',f);
+  f.addEventListener('submit',async function(e){e.preventDefault();if(!confirm('Confirm: remove '+a.full_name+' from their polling unit?'))return;b.disabled=true;
+   var r=await sb.rpc('admin_unassign_agent',{p_agent_id:a.id,p_reason:why.value.trim()||null});
+   if(r.error){b.disabled=false;return rpcFail(out,r)}close();App.toast(a.full_name+' removed from the unit.');load()});
+ }
+ function openAssignHere(u){
+  var free=AG.filter(function(a){return !AM[a.id]}),f=h('form',{novalidate:'true'}),out=h('div',{role:'alert'}),n=(BY[u.id]||[]).length;
+  f.appendChild(h('p',{text:unitText(u)+(n?' \u00b7 already has '+plural(n):' \u00b7 no agent yet')}));
+  if(!free.length){f.appendChild(h('p',{'class':'empty',text:'Every agent already has a unit. To move someone, use Transfer on the Agents tab.'}));App.modal('Assign an agent',f);return}
+  var sel=h('select',{id:'ah_a'});App.opts(sel,[],'Select an agent without a unit');free.forEach(function(a){sel.appendChild(h('option',{value:a.id,text:a.full_name+' ('+a.username+')'}))});
+  var why=reasonBox(),b=h('button',{'class':'btn block',type:'submit',text:'Review assignment'});
+  [h('label',{'for':'ah_a',text:'Agent'}),sel,why,b,out].forEach(function(x){f.appendChild(x)});var close=App.modal('Assign an agent',f);
+  f.addEventListener('submit',async function(e){e.preventDefault();var a=AGM[sel.value];if(!a)return App.msg(out,'Select an agent.','bad');if(!confirm('Assign '+a.full_name+' to '+unitText(u)+'?'))return;b.disabled=true;
+   var r=await sb.rpc('admin_assign_agent',{p_agent_id:a.id,p_polling_unit_id:u.id,p_reason:why.value.trim()||null});
+   if(r.error){b.disabled=false;return rpcFail(out,r)}close();App.toast(a.full_name+' assigned.');load()});
+ }
+ function openAdd(){
+  var f=h('form',{novalidate:'true'}),out=h('div',{role:'alert'}),S={lga:h('select',{id:'a_lga'}),ward:h('select',{id:'a_wd'}),pu:h('select',{id:'a_pu'})};
+  [field('a_fn','Full name'),field('a_un','Username'),field('a_em','Email','email'),field('a_ph','Phone','tel'),field('a_pw','Temporary password (min 8)','text'),
+   h('p',{'class':'sub',text:'Polling unit (optional now, you can assign later):'}),h('label',{'for':'a_lga',text:'LGA'}),S.lga,h('label',{'for':'a_wd',text:'Ward'}),S.ward,h('label',{'for':'a_pu',text:'Polling unit'}),S.pu].forEach(function(x){f.appendChild(x)});
+  App.unitCascade(UN,S,function(u){var n=(BY[u.id]||[]).length;return u.pu+(n?' ('+plural(n)+' already)':'')});
+  var b=h('button',{'class':'btn block',type:'submit',text:'Create agent'});f.appendChild(b);f.appendChild(out);var close=App.modal('Add agent',f);
   f.addEventListener('submit',async function(e){e.preventDefault();
-   var v={full_name:$('#a_fn').value.trim(),username:$('#a_un').value.trim(),email:$('#a_em').value.trim().toLowerCase(),phone:$('#a_ph').value.trim(),lga:lga.value,ward:$('#a_wd').value.trim(),pu:$('#a_pu').value.trim()},pw=$('#a_pw').value;
-   if(!v.full_name||!v.username||!v.email||!v.lga||!v.ward||!v.pu||pw.length<8)return App.msg(out,'Fill every field. Password needs 8+ characters.','bad');
+   var v={full_name:$('#a_fn').value.trim(),username:$('#a_un').value.trim(),email:$('#a_em').value.trim().toLowerCase(),phone:$('#a_ph').value.trim()},pw=$('#a_pw').value,unit=S.pu.value;
+   if(!v.full_name||!v.username||!v.email||pw.length<8)return App.msg(out,'Fill name, username, email and a password of 8+ characters.','bad');
+   if(!/^[A-Za-z0-9_.]{3,20}$/.test(v.username))return App.msg(out,'Username: 3 to 20 letters, numbers, dot or underscore.','bad');
    b.disabled=true;
    try{var tmp=window.supabase.createClient(App.C.SUPABASE_URL,App.C.SUPABASE_ANON_KEY,{auth:{persistSession:false,autoRefreshToken:false,detectSessionInUrl:false}});
     var t=await sb.rpc('email_for_username',{u:v.username});if(t.data)throw new Error('That username is taken');
     var su=await tmp.auth.signUp({email:v.email,password:pw});if(su.error)throw su.error;if(!su.data.session)throw new Error('Email confirmation is on in Supabase. Turn it off to add agents here.');
-    v.id=su.data.user.id;v.passcode=App.genPasscode();var ins=await tmp.from('agents').insert(v);if(ins.error)throw ins.error;
-    f.innerHTML='';f.appendChild(h('p',{text:'Agent created. Give them the username, temporary password and this passcode:'}));f.appendChild(h('p',{},[h('span',{"class":'code',text:v.passcode})]));
-    f.appendChild(h('button',{"class":'btn block',type:'button',text:'Done',onclick:function(){close();load()}}));
-   }catch(err){b.disabled=false;App.msg(out,err.message||'Could not create agent','bad')}})}
+    var code=App.genPasscode();
+    var rg=await tmp.rpc('register_agent',{p_username:v.username,p_full_name:v.full_name,p_phone:v.phone,p_passcode:code,p_polling_unit_id:null});if(rg.error)throw rg.error;
+    var note='';
+    if(unit){var as=await sb.rpc('admin_assign_agent',{p_agent_id:su.data.user.id,p_polling_unit_id:unit,p_reason:'Assigned when the account was created'});if(as.error)note='The account was created but the unit could not be assigned ('+as.error.message+'). Assign one from the agent list.'}
+    f.innerHTML='';f.appendChild(h('p',{text:'Agent created. Give them the username, temporary password and this passcode:'}));f.appendChild(h('p',{},[h('span',{'class':'code',text:code})]));
+    if(note)f.appendChild(h('p',{'class':'msg warn',text:note}));
+    f.appendChild(h('button',{'class':'btn block',type:'button',text:'Done',onclick:function(){close();load()}}));
+   }catch(err){b.disabled=false;App.msg(out,err.message||'Could not create agent','bad')}});
+ }
+ $('#v_agents').onclick=function(){histAgent=null;setView('agents')};$('#v_units').onclick=function(){histAgent=null;setView('units')};$('#v_hist').onclick=function(){histAgent=null;setView('hist')};
+ setView('agents');load();
 }).catch(function(e){if(e)console.error(e)});
 </script></body></html>
