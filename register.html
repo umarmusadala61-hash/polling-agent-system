@@ -1,15 +1,18 @@
 <!DOCTYPE html>
 <html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover"><title>Register · Polling Agent System</title><meta name="theme-color" content="#0b5d33"><link rel="stylesheet" href="/assets/css/style.css"></head>
 <body><div id="nav"></div><main id="main" class="narrow">
-<h1>Agent registration</h1><p class="sub">Create your account. A passcode is generated at the end. You need it every time you log in.</p>
+<h1>Agent registration</h1><p class="sub">Create your account and claim your polling unit. A passcode is generated at the end. You need it every time you log in.</p>
 <form id="f" class="card" novalidate>
+<p id="resume" class="msg warn" hidden>Your login was already created. Choose your polling unit and press Create account to finish.</p>
 <label for="fn">Full name</label><input id="fn" autocomplete="name" required>
 <div class="two"><div><label for="un">Username</label><input id="un" autocomplete="username" autocapitalize="none" placeholder="e.g. aisha.bello" required></div><div><label for="ph">Phone</label><input id="ph" type="tel" autocomplete="tel" required></div></div>
 <label for="em">Email</label><input id="em" type="email" autocomplete="email" required>
-<div class="two"><div><label for="pw">Password</label><input id="pw" type="password" autocomplete="new-password" minlength="8" required></div><div><label for="pw2">Confirm password</label><input id="pw2" type="password" autocomplete="new-password" required></div></div>
-<div class="two"><div><label for="lga">LGA</label><select id="lga" required></select></div><div><label for="wd">Ward</label><input id="wd" required></div></div>
-<label for="pu">Polling unit (name or code)</label><input id="pu" required>
-<button class="btn block" id="go" type="submit">Create account</button><div id="out" role="alert"></div></form>
+<div class="two" id="pwrow"><div><label for="pw">Password</label><input id="pw" type="password" autocomplete="new-password" minlength="8" required></div><div><label for="pw2">Confirm password</label><input id="pw2" type="password" autocomplete="new-password" required></div></div>
+<div class="two"><div><label for="lga">LGA</label><select id="lga" required disabled><option value="">Loading...</option></select></div><div><label for="wd">Ward</label><select id="wd" required disabled><option value="">Select ward</option></select></div></div>
+<label for="pu">Polling unit</label><select id="pu" required disabled><option value="">Select polling unit</option></select>
+<p class="sub" id="us" role="status">Loading available polling units...</p>
+<p class="sub"><a href="#" id="rl" hidden>Reload the list</a></p>
+<button class="btn block" id="go" type="submit" disabled>Create account</button><div id="out" role="alert"></div></form>
 <div id="done" class="card" hidden><h2>Registration complete</h2><p>Your passcode is shown below. <b>Write it down now.</b> You need it, with your password, to log in. It is not shown again.</p><p><span class="code" id="pc"></span></p><a class="btn block" href="/login">Go to login</a></div>
 <p class="sub">Already registered? <a href="/login">Log in</a></p>
 </main>
@@ -17,23 +20,39 @@
 <script src="/assets/js/config.js"></script>
 <script src="/assets/js/app.js"></script>
 <script>
-App.navbar('public');var $=App.$,sb=App.sb;if(!App.ok)App.notConfigured();
-App.opts($('#lga'),App.LGAS,'Select LGA');
+App.navbar('public');var $=App.$,sb=App.sb,signedUp=false,S={lga:$('#lga'),ward:$('#wd'),pu:$('#pu')};if(!App.ok)App.notConfigured();
+// Only units with no active agent are returned by the database function, so taken units never appear.
+async function loadUnits(){var us=$('#us');$('#rl').hidden=true;us.textContent='Loading available polling units...';
+ try{var list=await App.fetchAll(function(){return sb.rpc('get_available_polling_units')});
+  App.unitCascade(list,S);$('#go').disabled=!list.length;
+  us.textContent=list.length?'Only polling units without a registered agent are listed.':'No polling units are open for registration. Contact the campaign team.';
+ }catch(err){$('#go').disabled=true;us.textContent='Could not load polling units: '+(err&&err.message||'error');$('#rl').hidden=false}}
+$('#rl').addEventListener('click',function(e){e.preventDefault();loadUnits()});
+function resume(email){signedUp=true;$('#em').value=email;$('#em').readOnly=true;$('#pwrow').hidden=true;$('#resume').hidden=false}
+(async function(){if(!App.ok)return;
+ // A login created by an earlier attempt that did not finish: let the person pick a unit and complete it.
+ try{var s=(await sb.auth.getSession()).data.session;if(s){var r=await sb.from('agents').select('id').eq('id',s.user.id).maybeSingle();if(r.data){await sb.auth.signOut()}else resume(s.user.email||'')}}catch(e){}
+ loadUnits()})();
 $('#f').addEventListener('submit',async function(e){e.preventDefault();var out=$('#out'),b=$('#go');
- var v={full_name:$('#fn').value.trim(),username:$('#un').value.trim(),phone:$('#ph').value.trim(),email:$('#em').value.trim().toLowerCase(),lga:$('#lga').value,ward:$('#wd').value.trim(),pu:$('#pu').value.trim()},pw=$('#pw').value;
+ var v={full_name:$('#fn').value.trim(),username:$('#un').value.trim(),phone:$('#ph').value.trim(),email:$('#em').value.trim().toLowerCase(),unit:S.pu.value},pw=$('#pw').value;
  if(!App.ok)return App.msg(out,'Not configured yet.','bad');
- if(!v.full_name||!v.username||!v.phone||!v.email||!v.lga||!v.ward||!v.pu)return App.msg(out,'Please fill in every field.','bad');
+ if(!v.full_name||!v.username||!v.phone||!v.email)return App.msg(out,'Please fill in every field.','bad');
+ if(!v.unit)return App.msg(out,'Select your LGA, ward and polling unit.','bad');
  if(!/^[A-Za-z0-9_.]{3,20}$/.test(v.username))return App.msg(out,'Username: 3 to 20 letters, numbers, dot or underscore.','bad');
- if(pw.length<8)return App.msg(out,'Password must be at least 8 characters.','bad');
- if(pw!==$('#pw2').value)return App.msg(out,'Passwords do not match.','bad');
+ if(!signedUp){if(pw.length<8)return App.msg(out,'Password must be at least 8 characters.','bad');if(pw!==$('#pw2').value)return App.msg(out,'Passwords do not match.','bad')}
  b.disabled=true;App.msg(out,'Creating your account...','warn');
  try{
-  var t=await sb.rpc('email_for_username',{u:v.username});if(t.data){b.disabled=false;return App.msg(out,'That username is taken.','bad')}
-  var su=await sb.auth.signUp({email:v.email,password:pw});if(su.error)throw su.error;
-  if(!su.data.session){b.disabled=false;return App.msg(out,'Check your email to confirm your address, then contact the campaign team to finish registration. (Admin: turn off "Confirm email" in Supabase to avoid this step.)','warn')}
+  if(!signedUp){
+   var t=await sb.rpc('email_for_username',{u:v.username});if(t.data){b.disabled=false;return App.msg(out,'That username is taken.','bad')}
+   var su=await sb.auth.signUp({email:v.email,password:pw});if(su.error)throw su.error;
+   if(!su.data.session){b.disabled=false;return App.msg(out,'Check your email to confirm your address, then contact the campaign team to finish registration. (Admin: turn off "Confirm email" in Supabase to avoid this step.)','warn')}
+   resume(v.email);$('#resume').hidden=true;
+  }
   var code=App.genPasscode();
-  var ins=await sb.from('agents').insert({id:su.data.user.id,username:v.username,email:v.email,full_name:v.full_name,phone:v.phone,lga:v.lga,ward:v.ward,pu:v.pu,passcode:code});
-  if(ins.error)throw ins.error;
+  var rg=await sb.rpc('register_agent',{p_username:v.username,p_full_name:v.full_name,p_phone:v.phone,p_passcode:code,p_polling_unit_id:v.unit});
+  if(rg.error){var er=rg.error;b.disabled=false;
+   if(er.hint==='unit_taken'){await loadUnits();return App.msg(out,'Someone just registered that polling unit. Your login is saved. Please choose another unit and press Create account again.','bad')}
+   return App.msg(out,(er.message||'Could not register')+' Your login is saved; correct this and press Create account again.','bad')}
   await sb.auth.signOut();$('#pc').textContent=code;$('#f').hidden=true;$('#done').hidden=false;window.scrollTo(0,0);
  }catch(err){b.disabled=false;App.msg(out,'Could not register: '+(err&&err.message||'error'),'bad')}});
 </script></body></html>

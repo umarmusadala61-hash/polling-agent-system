@@ -30,7 +30,15 @@ To test locally: `npx serve .` from this folder (clean URLs such as `/login` nee
 ## Known limits (read before real use)
 - **Not tested against a live Supabase project.** It was written and syntax-checked only. Check `@supabase/supabase-js` (pinned to 2.45.4 in each page) and the calls used (`signUp`, `signInWithPassword`, `rpc`, `createSignedUrls`, `channel().on('postgres_changes')`) against the current Supabase docs before relying on it.
 - **Passcode:** it is checked after the password through a database function, and the portal pages check it in the browser. It is a second factor in practice but not a server-enforced one. Passcodes are stored as plain text so admins can see them, as requested.
-- **Removing an agent** deletes their agent record, which blocks portal access. Their Supabase login user remains; delete it under Authentication > Users if needed.
+- **Removing an agent from a polling unit** (Admin > Manage agents > Remove from unit) ends the assignment only. The account, results, incidents, evidence and feedback are kept. Deleting an agent *row* directly in Supabase still cascades to their results, incidents and feedback, so avoid that.
 - **Username lookup** reveals the email linked to a username to anyone who asks. Acceptable for a demo, not for a public launch.
 - Party columns (PDP, APC, ADC, Others) and the LGA list are sample values. Verify them.
 - Before a real election: get a security review, check Nigerian data protection requirements, add backups, and confirm photo and database limits on your Supabase plan.
+
+## Polling-unit assignment (added Dec 2026)
+- Registration: agents choose LGA > ward > polling unit. Only units with no active agent are listed. The database enforces this (function `register_agent` plus a unique index), not just the dropdowns.
+- Admin > Manage agents: **Agents** tab (assign, transfer, remove from unit, history), **Polling units** tab (who is at each unit, assign an agent there), **Assignment history** tab.
+- Admins can put several agents on one unit. Self-registration is allowed only on units with no active agent.
+- SQL lives in `supabase/migrations/`. Run Part 1, deploy the site, then run Part 2. See `ASSIGNMENT-INSTRUCTIONS.md`.
+- `agents.lga/ward/pu` are a read-only copy of the active assignment (empty = not assigned). Do not edit them by hand; use the admin page.
+- Checks run before delivery: SQL tested on a local PostgreSQL 16 replica; page logic tested headlessly with a mocked Supabase client. **Not yet tested on the live Supabase project.** Follow `TESTING-CHECKLIST.md`.
