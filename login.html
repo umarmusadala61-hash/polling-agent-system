@@ -1,12 +1,11 @@
 <!DOCTYPE html>
 <html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover"><title>Login · Polling Agent System</title><meta name="theme-color" content="#0b5d33"><link rel="stylesheet" href="/assets/css/style.css"></head>
 <body><div id="nav"></div><main id="main" class="narrow">
-<h1>Log in</h1>
-<div class="btns" role="tablist" style="margin:0 0 12px"><button class="btn sm" id="ta" type="button" role="tab">Agent</button><button class="btn sm alt" id="tb" type="button" role="tab">Admin</button></div>
+<h1>Agent login</h1>
 <form id="f" class="card" novalidate>
-<label for="id" id="idl">Username or email</label><input id="id" autocomplete="username" autocapitalize="none" required>
+<label for="id">Username or email</label><input id="id" autocomplete="username" autocapitalize="none" required>
 <label for="pw">Password</label><input id="pw" type="password" autocomplete="current-password" required>
-<div id="pcw"><label for="pc">Passcode (from registration)</label><input id="pc" autocapitalize="characters" autocomplete="off" maxlength="6" style="text-transform:uppercase;letter-spacing:.2em" required></div>
+<div id="pcw"><label for="pc">Passcode (given to you by the campaign team)</label><input id="pc" autocapitalize="characters" autocomplete="off" maxlength="6" style="text-transform:uppercase;letter-spacing:.2em" required></div>
 <button class="btn block" id="go" type="submit">Log in</button><div id="out" role="alert"></div>
 <p class="sub" style="margin-top:12px"><a href="#" id="fg">Forgot password?</a> <span id="fgm" hidden></span></p></form>
 <p class="sub">New agent? <a href="/register">Register here</a></p>
@@ -15,22 +14,19 @@
 <script src="/assets/js/config.js"></script>
 <script src="/assets/js/app.js"></script>
 <script>
-App.navbar('public');var $=App.$,sb=App.sb,admin=false;if(!App.ok)App.notConfigured();
+App.navbar('public');var $=App.$,sb=App.sb;if(!App.ok)App.notConfigured();
 var q=new URLSearchParams(location.search);
-function mode(a){admin=a;$('#pcw').hidden=a;$('#pc').required=!a;$('#idl').textContent=a?'Admin email':'Username or email';$('#ta').className='btn sm'+(a?' alt':'');$('#tb').className='btn sm'+(a?'':' alt')}
-$('#ta').onclick=function(){mode(false)};$('#tb').onclick=function(){mode(true)};mode(q.get('admin')==='1');
+if(q.get('admin'))location.replace('/admin/login');
 if(q.get('removed'))App.msg($('#out'),'Your agent account has been removed. Contact the campaign team.','bad');
-if(q.get('denied'))App.msg($('#out'),'That account does not have admin access.','bad');
 $('#fg').addEventListener('click',function(e){e.preventDefault();var m=$('#fgm');m.hidden=false;m.textContent='To reset your password, contact us: '+App.C.CONTACT_EMAIL+' or '+App.C.CONTACT_PHONE+'.'});
 $('#f').addEventListener('submit',async function(e){e.preventDefault();var out=$('#out'),b=$('#go');if(!App.ok)return App.msg(out,'Not configured yet.','bad');
  var id=$('#id').value.trim(),pw=$('#pw').value,pc=$('#pc').value.trim().toUpperCase();
- if(!id||!pw||(!admin&&!pc))return App.msg(out,admin?'Enter email and password.':'Enter username or email, password and passcode.','bad');
+ if(!id||!pw||!pc)return App.msg(out,'Enter username or email, password and passcode.','bad');
  b.disabled=true;App.msg(out,'Signing in...','warn');
  try{
   var email=id;if(id.indexOf('@')<0){var r=await sb.rpc('email_for_username',{u:id});if(!r.data)throw new Error('Invalid login details');email=r.data}
   var s=await sb.auth.signInWithPassword({email:email,password:pw});if(s.error)throw new Error('Invalid login details');
   var uid=s.data.user.id;
-  if(admin){var a=await sb.from('admins').select('user_id').eq('user_id',uid).maybeSingle();if(!a.data){await sb.auth.signOut();throw new Error('This account is not an admin')}location.href='/admin/dashboard';return}
   var v=await sb.rpc('verify_passcode',{code:pc});
   if(!v.data){await sb.auth.signOut();throw new Error('Invalid login details')}
   App.setOk(uid);location.href='/agent/profile';
