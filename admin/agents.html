@@ -22,7 +22,7 @@ App.guardAdmin().then(function(){
  async function load(){
   try{
    var r=await Promise.all([
-    App.fetchAll(function(){return sb.from('agents').select('*').order('created_at',{ascending:false}).order('id')}),
+    App.fetchAll(function(){return sb.from('agents').select('id,username,email,full_name,phone,lga,ward,pu,checked_in,trained,stipend,created_at').order('created_at',{ascending:false}).order('id')}),
     App.fetchAll(function(){return sb.from('agent_assignments').select('*').is('ended_at',null).order('id')}),
     App.fetchAll(function(){return sb.from('polling_units').select('id,lga,ward,pu').order('lga').order('ward').order('pu').order('id')}),
     sb.from('feedback').select('*').order('created_at',{ascending:false}).limit(50)]);
@@ -58,11 +58,14 @@ App.guardAdmin().then(function(){
    return !F.q||[a.full_name,a.username,a.email,u&&u.lga,u&&u.ward,u&&u.pu].join(' ').toLowerCase().indexOf(F.q)>-1});
   if(!L.length)ls.appendChild(h('p',{'class':'empty',text:'No agents found.'}));
   L.slice(0,limit).forEach(function(a){var as=AM[a.id],u=as&&UM[as.polling_unit_id];
-   var c=h('div',{'class':'ag'},[h('h3',{text:a.full_name}),h('dl',{'class':'dl'},[h('dt',{text:'Username'}),h('dd',{text:a.username}),h('dt',{text:'Email'}),h('dd',{text:a.email}),h('dt',{text:'Phone'}),h('dd',{text:a.phone||'-'}),h('dt',{text:'Passcode'}),h('dd',{text:a.passcode}),
+   var c=h('div',{'class':'ag'},[h('h3',{text:a.full_name}),h('dl',{'class':'dl'},[h('dt',{text:'Username'}),h('dd',{text:a.username}),h('dt',{text:'Email'}),h('dd',{text:a.email}),h('dt',{text:'Phone'}),h('dd',{text:a.phone||'-'}),
     h('dt',{text:'Unit'}),h('dd',{text:unitText(u)+(as?' ('+srcText(as)+')':'')}),h('dt',{text:'Check-in'}),h('dd',{text:a.checked_in?App.fmt(a.checked_in):'Not yet'})])]);
+   var pcBtn=h('button',{'class':'btn alt sm',type:'button',text:'Show passcode',onclick:async function(){var r=await sb.rpc('admin_get_passcode',{p_agent_id:a.id});pcBtn.textContent=r.error?r.error.message:'Passcode: '+r.data}});
    var b=[
     h('button',{'class':'btn alt sm',type:'button',text:a.trained?'Trained \u2713':'Mark trained',onclick:async function(){await sb.from('agents').update({trained:!a.trained}).eq('id',a.id);load()}}),
     h('button',{'class':'btn alt sm',type:'button',text:'Stipend: '+a.stipend,onclick:async function(){await sb.from('agents').update({stipend:a.stipend==='Paid'?'Pending':'Paid'}).eq('id',a.id);load()}}),
+    pcBtn,
+    h('button',{'class':'btn alt sm',type:'button',text:'New passcode',onclick:async function(){if(!confirm('Issue a new passcode for '+a.full_name+'? The old one stops working.'))return;var r=await sb.rpc('admin_reset_passcode',{p_agent_id:a.id});if(r.error)return App.toast(r.error.message);pcBtn.textContent='Passcode: '+r.data}}),
     h('button',{'class':'btn alt sm',type:'button',text:'Send password reset',onclick:async function(){var r=await sb.auth.resetPasswordForEmail(a.email,{redirectTo:location.origin+'/reset'});App.toast(r.error?r.error.message:'Reset email sent to '+a.email)}}),
     h('button',{'class':'btn alt sm',type:'button',text:as?'Transfer':'Assign to unit',onclick:function(){openMove(a,as?'transfer':'assign')}})];
    if(as)b.push(h('button',{'class':'btn red sm',type:'button',text:'Remove from unit',onclick:function(){openRemove(a)}}));
@@ -151,11 +154,10 @@ App.guardAdmin().then(function(){
    try{var tmp=window.supabase.createClient(App.C.SUPABASE_URL,App.C.SUPABASE_ANON_KEY,{auth:{persistSession:false,autoRefreshToken:false,detectSessionInUrl:false}});
     var t=await sb.rpc('email_for_username',{u:v.username});if(t.data)throw new Error('That username is taken');
     var su=await tmp.auth.signUp({email:v.email,password:pw});if(su.error)throw su.error;if(!su.data.session)throw new Error('Email confirmation is on in Supabase. Turn it off to add agents here.');
-    var code=App.genPasscode();
-    var rg=await tmp.rpc('register_agent',{p_username:v.username,p_full_name:v.full_name,p_phone:v.phone,p_passcode:code,p_polling_unit_id:null});if(rg.error)throw rg.error;
-    var note='';
+    var rg=await tmp.rpc('register_agent',{p_username:v.username,p_full_name:v.full_name,p_phone:v.phone,p_passcode:null,p_polling_unit_id:null});if(rg.error)throw rg.error;
+    var note='',pc=await sb.rpc('admin_get_passcode',{p_agent_id:su.data.user.id}),code=pc.error?'(open the agent list and press Show passcode)':pc.data;
     if(unit){var as=await sb.rpc('admin_assign_agent',{p_agent_id:su.data.user.id,p_polling_unit_id:unit,p_reason:'Assigned when the account was created'});if(as.error)note='The account was created but the unit could not be assigned ('+as.error.message+'). Assign one from the agent list.'}
-    f.innerHTML='';f.appendChild(h('p',{text:'Agent created. Give them the username, temporary password and this passcode:'}));f.appendChild(h('p',{},[h('span',{'class':'code',text:code})]));
+    f.innerHTML='';f.appendChild(h('p',{text:'Agent created. Give them the username, temporary password and this passcode (only you can see it):'}));f.appendChild(h('p',{},[h('span',{'class':'code',text:code})]));
     if(note)f.appendChild(h('p',{'class':'msg warn',text:note}));
     f.appendChild(h('button',{'class':'btn block',type:'button',text:'Done',onclick:function(){close();load()}}));
    }catch(err){b.disabled=false;App.msg(out,err.message||'Could not create agent','bad')}});
