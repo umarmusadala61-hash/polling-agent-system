@@ -1,0 +1,30 @@
+<!DOCTYPE html>
+<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover"><meta name="robots" content="noindex,nofollow"><title>Administrator login</title><meta name="theme-color" content="#0b5d33"><link rel="stylesheet" href="/assets/css/style.css"></head>
+<body><div id="nav"></div><main id="main" class="narrow">
+<h1>Administrator login</h1><p class="sub">Authorised campaign administrators only.</p>
+<form id="f" class="card" novalidate>
+<label for="id">Admin email</label><input id="id" type="email" autocomplete="username" autocapitalize="none" required>
+<label for="pw">Password</label><input id="pw" type="password" autocomplete="current-password" required>
+<button class="btn block" id="go" type="submit">Log in</button><div id="out" role="alert"></div>
+<p class="sub" style="margin-top:12px"><a href="#" id="fg">Forgot password?</a> <span id="fgm" hidden></span></p></form>
+</main>
+<script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2.45.4/dist/umd/supabase.min.js"></script>
+<script src="/assets/js/config.js"></script>
+<script src="/assets/js/app.js"></script>
+<script>
+App.navbar('public');var lk=document.querySelector('#nav .out');if(lk)lk.remove();
+var $=App.$,sb=App.sb;if(!App.ok)App.notConfigured();
+var q=new URLSearchParams(location.search);
+if(q.get('denied'))App.msg($('#out'),'That account does not have admin access.','bad');
+$('#fg').addEventListener('click',function(e){e.preventDefault();var m=$('#fgm');m.hidden=false;m.textContent='To reset your password, contact us: '+App.C.CONTACT_EMAIL+' or '+App.C.CONTACT_PHONE+'.'});
+$('#f').addEventListener('submit',async function(e){e.preventDefault();var out=$('#out'),b=$('#go');if(!App.ok)return App.msg(out,'Not configured yet.','bad');
+ var email=$('#id').value.trim(),pw=$('#pw').value;
+ if(!email||!pw)return App.msg(out,'Enter email and password.','bad');
+ b.disabled=true;App.msg(out,'Signing in...','warn');
+ try{
+  var s=await sb.auth.signInWithPassword({email:email,password:pw});if(s.error)throw new Error('Invalid login details');
+  var a=await sb.from('admins').select('user_id').eq('user_id',s.data.user.id).maybeSingle();
+  if(!a.data){await sb.auth.signOut();throw new Error('Invalid login details')}
+  location.href='/admin/dashboard';
+ }catch(err){b.disabled=false;App.msg(out,err.message||'Login failed','bad')}});
+</script></body></html>

@@ -28,6 +28,6 @@ App.guardAdmin().then(async function(){
   b.onclick=async function(){var r=await sb.from('incidents').update({status:st.value,admin_note:nt.value.trim(),reviewed_at:new Date().toISOString()}).eq('id',x.id);if(r.error)return App.msg(out,r.error.message,'bad');close();App.toast('Event saved');load()}}
  $('#fu').addEventListener('change',render);$('#fs').addEventListener('change',render);await load();
  var id=new URLSearchParams(location.search).get('id');if(id){var f=I.filter(function(x){return String(x.id)===id})[0];if(f)open(f)}
- sb.channel('inc-list').on('postgres_changes',{event:'*',schema:'public',table:'incidents'},function(p){if(p.eventType==='INSERT')App.toast('New '+p.new.urgency+' incident: '+p.new.type,p.new.urgency);load()}).subscribe();
+ sb.channel('inc-list').on('postgres_changes',{event:'*',schema:'public',table:'incidents'},function(){load()}).subscribe();
 }).catch(function(e){if(e)console.error(e)});
 </script></body></html>
