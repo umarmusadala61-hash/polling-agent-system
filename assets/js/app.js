@@ -31,7 +31,9 @@
   }
   function opts(sel, list, ph) { sel.appendChild(h("option", { value: "", text: ph })); list.forEach(function (x) { sel.appendChild(h("option", { value: x, text: x })); }); }
   function genPasscode() { var c = "ABCDEFGHJKLMNPQRSTUVWXYZ23456789", a = new Uint32Array(6), s = ""; crypto.getRandomValues(a); for (var i = 0; i < 6; i++) s += c[a[i] % c.length]; return s; }
+  var navKind = "public";
   function navbar(kind, active) {
+    navKind = kind;
     var L = kind === "agent" ? [["profile", "/agent/profile", "Profile"], ["report", "/agent/report", "Report incident"], ["result", "/agent/result", "Submit result"]]
       : kind === "admin" ? [["dashboard", "/admin/dashboard", "Dashboard"], ["agents", "/admin/agents", "Manage agents"], ["results", "/admin/results", "Results received"], ["incidents", "/admin/incidents", "Incidents"]] : [];
     var top = h("header", { "class": "top" }, [h("div", { "class": "top-in" }, [h("a", { "class": "brand", href: "/", text: "Polling Agent System" }), h("span", { "class": "sp" })])]);
@@ -40,7 +42,7 @@
     if (L.length) { var t = h("nav", { "class": "tabs", "aria-label": "Sections" }); L.forEach(function (l) { var a = h("a", { href: l[1], text: l[2] }); if (l[0] === active) a.setAttribute("aria-current", "page"); t.appendChild(a); }); top.appendChild(t); }
     var n = $("#nav"); n.innerHTML = ""; n.appendChild(top);
   }
-  function logout() { (sb ? sb.auth.signOut() : Promise.resolve()).then(function () { try { sessionStorage.clear(); } catch (e) {} location.href = "/login"; }); }
+  function logout() { (sb ? sb.auth.signOut() : Promise.resolve()).then(function () { try { sessionStorage.clear(); } catch (e) {} location.href = navKind === "admin" ? "/admin/login" : "/login"; }); }
   function setOk(uid) { try { sessionStorage.setItem("pc_ok", uid); } catch (e) {} }
   function getOk() { try { return sessionStorage.getItem("pc_ok"); } catch (e) { return null; } }
   async function guardAgent() {
@@ -54,9 +56,10 @@
   async function guardAdmin() {
     if (!sb) { notConfigured(); throw 0; }
     var s = (await sb.auth.getSession()).data.session;
-    if (!s) { location.replace("/login?admin=1"); throw 0; }
+    if (!s) { location.replace("/admin/login"); throw 0; }
     var r = await sb.from("admins").select("user_id").eq("user_id", s.user.id).maybeSingle();
-    if (!r.data) { location.replace("/login?admin=1&denied=1"); throw 0; }
+    if (!r.data) { location.replace("/admin/login?denied=1"); throw 0; }
+    try { Alerts.start(); } catch (e) {}
     return { user: s.user };
   }
   function shrink(file, max) {
@@ -137,5 +140,90 @@
     Array.prototype.forEach.call(m.querySelectorAll(".card"), function (c) { c.hidden = true; });
     return true;
   }
-  window.App = { C: C, sb: sb, ok: ok, LGAS: LGAS, URG: URG, STAT: STAT, $: $, h: h, fmt: fmt, cap: cap, msg: msg, toast: toast, modal: modal, notConfigured: notConfigured, opts: opts, genPasscode: genPasscode, navbar: navbar, logout: logout, setOk: setOk, guardAgent: guardAgent, guardAdmin: guardAdmin, uploadPhoto: uploadPhoto, uploadEvidence: uploadEvidence, signedMap: signedMap, incCard: incCard, fetchAll: fetchAll, unitCascade: unitCascade, blockIfUnassigned: blockIfUnassigned };
+
+  // ---- admin alerts: sound + popups for new results/incidents, 5-minute reminders ----
+  // Detection = poll every 15 s (works without any setup); realtime just triggers an immediate check.
+  var Alerts = (function () {
+    var POLL = 15000, REMIND = 5 * 60000, BEEPS = { low: 3, medium: 3, high: 4, critical: 5 };
+    var ctx = null, started = false, btn = null, popup = null, busy = false;
+    var lastR = "1970-01-01T00:00:00Z", lastI = lastR, seenR = {}, seenI = {};
+    function muted() { try { return localStorage.getItem("alerts_off") === "1"; } catch (e) { return false; } }
+    function setMuted(v) { try { localStorage.setItem("alerts_off", v ? "1" : "0"); } catch (e) {} paint(); }
+    function audio() { if (!ctx) { var C = window.AudioContext || window.webkitAudioContext; if (!C) return null; try { ctx = new C(); ctx.onstatechange = paint; } catch (e) { return null; } } return ctx; }
+    function unlock() { var c = audio(); if (c && c.state === "suspended") { try { c.resume(); } catch (e) {} } paint(); }
+    function paint() { if (btn) btn.textContent = muted() ? "Sound: off" : (ctx && ctx.state === "running") ? "Sound: on" : "Click to enable sound"; }
+    function beep(n) {
+      if (muted()) return false; var c = audio(); if (!c || c.state !== "running") return false;
+      var t = c.currentTime + 0.03;
+      for (var i = 0; i < n; i++) { var o = c.createOscillator(), g = c.createGain(); o.type = "sine"; o.frequency.value = 880; g.gain.setValueAtTime(0.0001, t); g.gain.exponentialRampToValueAtTime(0.4, t + 0.02); g.gain.exponentialRampToValueAtTime(0.0001, t + 0.2); o.connect(g); g.connect(c.destination); o.start(t); o.stop(t + 0.22); t += 0.32; }
+      return true;
+    }
+    function iso(ms) { return new Date(ms).toISOString(); }
+    function since(t) { return iso(Math.max(0, Date.parse(t) - 120000)); }   // 2-minute overlap; duplicates are removed by id
+    function q(table, cols) { return sb.from(table).select(cols); }
+    async function prime() {
+      try {
+        var r = await Promise.all([q("results", "id,created_at").order("created_at", { ascending: false }).limit(200), q("incidents", "id,created_at").order("created_at", { ascending: false }).limit(200)]);
+        if (r[0].error || r[1].error) return false;
+        (r[0].data || []).forEach(function (x) { seenR[x.id] = 1; if (x.created_at > lastR) lastR = x.created_at; });
+        (r[1].data || []).forEach(function (x) { seenI[x.id] = 1; if (x.created_at > lastI) lastI = x.created_at; });
+        return true;
+      } catch (e) { return false; }
+    }
+    function remind(list) {
+      var st = {}; try { st = JSON.parse(sessionStorage.getItem("inc_remind") || "{}"); } catch (e) {}
+      var now = Date.now(), due = list.filter(function (x) { return !st[x.id] || now - st[x.id] >= REMIND; });
+      if (!due.length || (popup && document.body.contains(popup))) return;
+      due.forEach(function (x) { st[x.id] = now; }); try { sessionStorage.setItem("inc_remind", JSON.stringify(st)); } catch (e) {}
+      beep(3);
+      var body = h("div", {}, [h("p", { text: due.length + (due.length === 1 ? " incident is" : " incidents are") + " still waiting for review:" })]);
+      due.slice(0, 10).forEach(function (x) {
+        var mins = Math.max(5, Math.round((now - Date.parse(x.created_at)) / 60000));
+        body.appendChild(h("p", { style: "margin:10px 0" }, [h("span", { "class": "pill u-" + x.urgency, text: cap(x.urgency) }), " ", h("b", { text: x.type }), " ", h("a", { href: "/admin/incidents?id=" + x.id, text: "Open" }), h("br"), h("small", { text: x.lga + " / " + x.ward + " / " + x.pu + " \u00b7 " + x.agent_name + " \u00b7 waiting " + mins + " min", style: "color:var(--mut)" })]));
+      });
+      if (due.length > 10) body.appendChild(h("p", { "class": "sub", text: "and " + (due.length - 10) + " more. See the Incidents page." }));
+      body.appendChild(h("p", { "class": "sub", text: "You will be reminded again every 5 minutes until the incident is reviewed or resolved." }));
+      popup = body; modal("Incident reminder", body);
+    }
+    async function check() {
+      if (busy || !sb) return; busy = true;
+      try {
+        var cols = "id,type,urgency,agent_name,lga,ward,pu,created_at";
+        var r = await Promise.all([
+          q("results", "id,agent_name,lga,ward,pu,created_at").gt("created_at", since(lastR)).order("created_at", { ascending: true }).limit(100),
+          q("incidents", cols).gt("created_at", since(lastI)).order("created_at", { ascending: true }).limit(100),
+          q("incidents", cols).eq("status", "new").lt("created_at", iso(Date.now() - REMIND)).order("created_at", { ascending: true }).limit(50)]);
+        var nr = (r[0].data || []).filter(function (x) { return !seenR[x.id]; }), ni = (r[1].data || []).filter(function (x) { return !seenI[x.id]; });
+        nr.forEach(function (x) { seenR[x.id] = 1; if (x.created_at > lastR) lastR = x.created_at; });
+        ni.forEach(function (x) { seenI[x.id] = 1; if (x.created_at > lastI) lastI = x.created_at; });
+        if (nr.length) { beep(1); toast(nr.length === 1 ? "Result received: " + nr[0].pu + ", " + nr[0].ward : nr.length + " new results received"); }
+        if (ni.length) {
+          var n = 3, top = ni[0]; ni.forEach(function (x) { if ((BEEPS[x.urgency] || 3) > n) { n = BEEPS[x.urgency]; top = x; } });
+          beep(n); toast(ni.length === 1 ? "New " + top.urgency + " incident: " + top.type : ni.length + " new incidents (highest: " + top.urgency + ")", top.urgency);
+        }
+        remind(r[2].data || []);
+      } catch (e) { if (window.console) console.error("alerts check failed:", e && e.message); } finally { busy = false; }
+    }
+    async function start() {
+      if (started || !sb) return; started = true;
+      var lo = document.querySelector(".top-in .out");
+      btn = h("button", { "class": "out", type: "button", style: "margin-right:8px" });
+      if (lo) lo.parentNode.insertBefore(btn, lo); else document.body.appendChild(btn);
+      btn.onclick = function () {
+        var c = audio();
+        if (muted()) { setMuted(false); unlock(); setTimeout(function () { beep(1); paint(); }, 80); }
+        else if (!c || c.state !== "running") { unlock(); setTimeout(function () { beep(1); paint(); }, 80); }
+        else setMuted(true);
+      };
+      audio(); paint();
+      document.addEventListener("pointerdown", unlock, true); document.addEventListener("keydown", unlock, true);
+      for (var i = 0; i < 5; i++) { if (await prime()) break; await new Promise(function (r) { setTimeout(r, 3000); }); }
+      setInterval(check, POLL);
+      document.addEventListener("visibilitychange", function () { if (!document.hidden) check(); });
+      try { sb.channel("admin-alerts").on("postgres_changes", { event: "INSERT", schema: "public", table: "results" }, check).on("postgres_changes", { event: "INSERT", schema: "public", table: "incidents" }, check).subscribe(); } catch (e) {}
+      check();
+    }
+    return { start: start, check: check, beep: beep, _seen: function () { return { r: seenR, i: seenI }; } };
+  })();
+  window.App = { C: C, sb: sb, ok: ok, LGAS: LGAS, URG: URG, STAT: STAT, $: $, h: h, fmt: fmt, cap: cap, msg: msg, toast: toast, modal: modal, notConfigured: notConfigured, opts: opts, genPasscode: genPasscode, navbar: navbar, logout: logout, setOk: setOk, guardAgent: guardAgent, guardAdmin: guardAdmin, uploadPhoto: uploadPhoto, uploadEvidence: uploadEvidence, signedMap: signedMap, alerts: Alerts, incCard: incCard, fetchAll: fetchAll, unitCascade: unitCascade, blockIfUnassigned: blockIfUnassigned };
 })();
