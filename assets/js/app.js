@@ -47,7 +47,7 @@
     if (!sb) { notConfigured(); throw 0; }
     var s = (await sb.auth.getSession()).data.session;
     if (!s || getOk() !== s.user.id) { location.replace("/login"); throw 0; }
-    var r = await sb.from("agents").select("*").eq("id", s.user.id).maybeSingle();
+    var r = await sb.from("agents").select("id,username,email,full_name,phone,lga,ward,pu,checked_in,trained,stipend,created_at").eq("id", s.user.id).maybeSingle();
     if (!r.data) { await sb.auth.signOut(); try { sessionStorage.clear(); } catch (e) {} location.replace("/login?removed=1"); throw 0; }
     return { user: s.user, agent: r.data };
   }
