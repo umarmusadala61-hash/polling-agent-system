@@ -2,7 +2,7 @@
 <html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover"><title>Manage agents · Polling Agent System</title><meta name="theme-color" content="#0b5d33"><link rel="stylesheet" href="/assets/css/style.css"></head>
 <body><div id="nav"></div><main id="main">
 <h1>Manage agents</h1>
-<div class="btns" role="tablist" style="margin:0 0 12px"><button class="btn sm" id="v_agents" type="button">Agents</button><button class="btn sm alt" id="v_units" type="button">Polling units</button><button class="btn sm alt" id="v_hist" type="button">Assignment history</button></div>
+<div class="btns" role="tablist" style="margin:0 0 12px"><button class="btn sm" id="v_agents" type="button">Agents</button><button class="btn sm alt" id="v_units" type="button">Polling units</button><button class="btn sm alt" id="v_hist" type="button">Assignment history</button><button class="btn sm alt" id="v_del" type="button">Deleted agents</button></div>
 <div class="tools" id="tools"></div>
 <div id="ls"></div>
 <div class="card" id="fbc" style="margin-top:20px"><h2>Feedback from agents</h2><div id="fb"></div></div>
@@ -38,17 +38,17 @@ App.guardAdmin().then(function(){
  function fillLga(){var s=$('#f_lg');if(!s)return;var keep=F.lg,L={};UN.forEach(function(u){L[u.lga]=1});s.innerHTML='';App.opts(s,Object.keys(L).sort(),'All LGAs');s.value=keep}
  function setView(v){
   view=v;F={q:'',lg:'',st:''};limit=100;
-  ['agents','units','hist'].forEach(function(k){$('#v_'+k).className='btn sm'+(k===v?'':' alt')});
+  ['agents','units','hist','del'].forEach(function(k){$('#v_'+k).className='btn sm'+(k===v?'':' alt')});
   $('#fbc').hidden=v!=='agents';
   var t=$('#tools');t.innerHTML='';
-  t.appendChild(h('input',{type:'search',placeholder:v==='hist'?'Search history':'Search name, username, email, LGA, ward or unit','aria-label':'Search',oninput:function(){F.q=this.value.toLowerCase();limit=100;list()}}));
-  if(v!=='hist'){t.appendChild(h('select',{id:'f_lg','aria-label':'Filter by LGA',onchange:function(){F.lg=this.value;limit=100;list()}}));fillLga()}
+  t.appendChild(h('input',{type:'search',placeholder:v==='hist'?'Search history':v==='del'?'Search deleted agents':'Search name, username, email, LGA, ward or unit','aria-label':'Search',oninput:function(){F.q=this.value.toLowerCase();limit=100;list()}}));
+  if(v!=='hist'&&v!=='del'){t.appendChild(h('select',{id:'f_lg','aria-label':'Filter by LGA',onchange:function(){F.lg=this.value;limit=100;list()}}));fillLga()}
   var o=v==='agents'?[['','All agents'],['assigned','With a unit'],['unassigned','No unit']]:v==='units'?[['','All units'],['empty','No agent'],['one','One agent'],['multi','Two or more agents']]:[['','All actions'],['self_registration','Self-registration'],['admin_assignment','Admin assignment'],['transfer','Transfer'],['removal','Removal'],['backfill','Migration backfill']];
-  var st=h('select',{'aria-label':'Filter',onchange:function(){F.st=this.value;limit=100;list()}});o.forEach(function(x){st.appendChild(h('option',{value:x[0],text:x[1]}))});t.appendChild(st);
+  var st=h('select',{'aria-label':'Filter',onchange:function(){F.st=this.value;limit=100;list()}});o.forEach(function(x){st.appendChild(h('option',{value:x[0],text:x[1]}))});if(v!=='del')t.appendChild(st);
   if(v==='agents')t.appendChild(h('button',{'class':'btn',type:'button',style:'margin:0',text:'Add agent',onclick:openAdd}));
-  if(v==='hist')loadHist();else list();
+  if(v==='hist')loadHist();else if(v==='del')loadDel();else list();
  }
- function list(){var ls=$('#ls');ls.innerHTML='';if(view==='agents')listAgents(ls);else if(view==='units')listUnits(ls);else listHist(ls)}
+ function list(){var ls=$('#ls');ls.innerHTML='';if(view==='agents')listAgents(ls);else if(view==='units')listUnits(ls);else if(view==='del')listDel(ls);else listHist(ls)}
  function more(ls,total){if(total>limit)ls.appendChild(h('button',{'class':'btn alt sm',type:'button',text:'Show more ('+(total-limit)+' remaining)',onclick:function(){limit+=100;list()}}))}
  // ---------- agents ----------
  function listAgents(ls){
@@ -70,6 +70,7 @@ App.guardAdmin().then(function(){
     h('button',{'class':'btn alt sm',type:'button',text:as?'Transfer':'Assign to unit',onclick:function(){openMove(a,as?'transfer':'assign')}})];
    if(as)b.push(h('button',{'class':'btn red sm',type:'button',text:'Remove from unit',onclick:function(){openRemove(a)}}));
    b.push(h('button',{'class':'btn alt sm',type:'button',text:'History',onclick:function(){histAgent=a.id;setView('hist')}}));
+   b.push(h('button',{'class':'btn red sm',type:'button',text:'Delete agent',onclick:function(){openDelete(a)}}));
    c.appendChild(h('div',{'class':'btns'},b));ls.appendChild(c)});
   more(ls,L.length);
  }
@@ -162,7 +163,42 @@ App.guardAdmin().then(function(){
     f.appendChild(h('button',{'class':'btn block',type:'button',text:'Done',onclick:function(){close();load()}}));
    }catch(err){b.disabled=false;App.msg(out,err.message||'Could not create agent','bad')}});
  }
- $('#v_agents').onclick=function(){histAgent=null;setView('agents')};$('#v_units').onclick=function(){histAgent=null;setView('units')};$('#v_hist').onclick=function(){histAgent=null;setView('hist')};
+ // ---------- deleted agents ----------
+ var DEL=null;
+ async function loadDel(){var ls=$('#ls');ls.textContent='Loading...';var r=await sb.from('agent_deletion_log').select('*').order('created_at',{ascending:false}).limit(300);
+  if(r.error){ls.textContent='Could not load the log: '+r.error.message+' (has SQL Part 5 been run?)';return}DEL=r.data||[];list()}
+ function listDel(ls){
+  if(DEL===null){ls.textContent='Loading...';return}
+  var L=DEL.filter(function(x){return !F.q||[x.agent_name,x.username,x.email,x.lga,x.ward,x.pu,x.reason].join(' ').toLowerCase().indexOf(F.q)>-1});
+  if(!L.length)ls.appendChild(h('p',{'class':'empty',text:'No deleted agents.'}));
+  L.slice(0,limit).forEach(function(x){ls.appendChild(h('div',{'class':'ag'},[h('b',{text:(x.agent_name||'Unknown')+' ('+(x.username||'-')+')'}),h('small',{text:' \u00b7 deleted '+App.fmt(x.created_at),style:'color:var(--mut)'}),
+   h('p',{style:'margin:6px 0 0',text:'Last unit: '+(x.pu?x.lga+' / '+x.ward+' / '+x.pu:'none')+' \u00b7 '+x.email}),
+   h('p',{style:'margin:2px 0 0',text:'Also deleted: '+x.results_deleted+' result sheet(s), '+x.incidents_deleted+' incident report(s), '+x.feedback_deleted+' feedback message(s)'}),
+   h('p',{style:'margin:2px 0 0',text:'Reason: '+x.reason})]))});
+  more(ls,L.length);
+ }
+ // ---------- delete an agent (permanent) ----------
+ function openDelete(a){
+  var f=h('form',{novalidate:'true'}),out=h('div',{role:'alert'}),info=h('p',{'class':'msg warn',text:'Counting their records...'});
+  var conf=h('input',{id:'d_cf',autocomplete:'off',placeholder:a.username}),why=h('textarea',{rows:'2',maxlength:'500',placeholder:'Reason (required)','aria-label':'Reason'});
+  var b=h('button',{'class':'btn red block',type:'submit',text:'Delete agent permanently'});
+  [h('p',{},[h('b',{text:'Permanently delete '+a.full_name+' ('+a.username+')?'})]),info,
+   h('p',{'class':'sub',text:'Their login is removed too, so the same email can register again. Evidence files already uploaded stay in storage. This cannot be undone. To keep their records, use Remove from unit instead.'}),
+   h('label',{'for':'d_cf',text:'Type the username to confirm'}),conf,why,b,out].forEach(function(x){f.appendChild(x)});
+  var close=App.modal('Delete agent',f);
+  Promise.all(['results','incidents','feedback'].map(function(t){return sb.from(t).select('id',{count:'exact',head:true}).eq('agent_id',a.id)})).then(function(r){
+   info.textContent='This will also permanently delete: '+(r[0].count||0)+' result sheet(s), '+(r[1].count||0)+' incident report(s) and '+(r[2].count||0)+' feedback message(s).'}).catch(function(){info.textContent='Could not count their records. Their results, incidents and feedback will be deleted too.'});
+  f.addEventListener('submit',async function(e){e.preventDefault();
+   if(conf.value.trim().toLowerCase()!==a.username.toLowerCase())return App.msg(out,'Type the username exactly: '+a.username,'bad');
+   if(!why.value.trim())return App.msg(out,'Enter a reason.','bad');
+   if(!confirm('Last check: permanently delete '+a.full_name+' and all their records?'))return;
+   b.disabled=true;App.msg(out,'Deleting...','warn');
+   var r=await sb.rpc('admin_delete_agent',{p_agent_id:a.id,p_confirm_username:conf.value.trim(),p_reason:why.value.trim()});
+   if(r.error){b.disabled=false;return rpcFail(out,r)}
+   close();DEL=null;App.toast(a.full_name+' was deleted.');load()});
+ }
+
+ $('#v_agents').onclick=function(){histAgent=null;setView('agents')};$('#v_del').onclick=function(){histAgent=null;setView('del')};$('#v_units').onclick=function(){histAgent=null;setView('units')};$('#v_hist').onclick=function(){histAgent=null;setView('hist')};
  setView('agents');load();
 }).catch(function(e){if(e)console.error(e)});
 </script></body></html>
